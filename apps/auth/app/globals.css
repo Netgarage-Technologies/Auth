@@ -1,0 +1,11 @@
+@import "tailwindcss";
+@source "../../../packages/ui/src";
+@source "../src";
+@source "../../app";
+@import "@netgarage/ui/theme.css";
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}

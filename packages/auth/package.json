@@ -1,0 +1,47 @@
+{
+  "name": "@netgarage/auth",
+  "version": "1.0.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts",
+    "./client": "./src/client.ts",
+    "./provider-client": "./src/provider-client.ts",
+    "./urls": "./src/auth-options.ts",
+    "./middleware": "./src/middleware.ts"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "1.7.30",
+    "@better-auth/sso": "1.7.30",
+    "@netgarage/api-client": "workspace:*",
+    "@node-rs/argon2": "2.2.2",
+    "@vercel/functions": "^4.0.5",
+    "better-auth": "1.7.30",
+    "next": "16.4.5",
+    "nodemailer": "10.6.6",
+    "pg": "8.23.1",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "server-only": "0.0.1",
+    "ws": "8.23.0"
+  },
+  "devDependencies": {
+    "@netgarage/tsconfig": "workspace:*",
+    "@types/node": "^20.0.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "jose": "^6.3.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.0.0"
+  },
+  "scripts": {
+    "auth:import": "tsx scripts/import-users.ts",
+    "auth:check": "node --import tsx scripts/check-production.ts",
+    "auth:migrate:provider": "node --import tsx scripts/migrate-provider.ts",
+    "auth:test:production": "node --import tsx scripts/verify-production-config.ts"
+  }
+}
