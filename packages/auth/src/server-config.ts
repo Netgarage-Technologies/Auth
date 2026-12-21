@@ -3,6 +3,7 @@ import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/a
 import { jwt, organization, twoFactor } from "better-auth/plugins";
 import { sso } from "@better-auth/sso";
 import { Pool } from "pg";
+import { databaseConnectionConfig } from "./database-config";
 import { verify } from "@node-rs/argon2";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
 import nodemailer from "nodemailer";
@@ -30,7 +31,7 @@ export function createAuth() {
   if (!secret || secret.length < 32) throw new Error("BETTER_AUTH_SECRET must contain at least 32 characters");
   if (!connectionString) throw new Error("AUTH_DATABASE_URL must be configured");
   if (production && !baseURL.startsWith("https://")) throw new Error("Production authentication requires HTTPS");
-  const pool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 5_000, query_timeout: 10_000 });
+  const pool = new Pool({ ...databaseConnectionConfig(connectionString, process.env.AUTH_DATABASE_CA_CERT), max: 5, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 5_000, query_timeout: 10_000 });
   if (process.env.VERCEL === "1") attachDatabasePool(pool);
   // A disconnected idle client must not crash the whole function instance.
   pool.on("error", () => console.error("Authentication database pool connection failed"));

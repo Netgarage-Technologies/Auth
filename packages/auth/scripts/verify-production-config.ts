@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { Client } from "pg";
+import { databaseConnectionConfig } from "../src/database-config";
 import { productionConfigErrors } from "../src/production-config";
 import { sanitizeRedirectUrl } from "../src/auth-options";
 
@@ -36,6 +38,13 @@ for (const patch of [
 check(productionConfigErrors({ ...valid, RESEND_API_KEY: "", SMTP_HOST: "smtp.example.com", SMTP_PORT: "587" }).length === 0);
 check(productionConfigErrors({ ...valid, AUTH_COOKIE_DOMAIN: "" }).length === 0);
 check(productionConfigErrors({ ...valid, NEXT_PUBLIC_AUTH_PRODUCT_MODE: "provider", API_BASE_URL: "", NEXT_PUBLIC_API_URL: "" }).length === 0);
+// Regression: pg must retain the explicit CA despite sslmode in the URL.
+const syntheticCA = "-----BEGIN CERTIFICATE-----\\nsynthetic\\n-----END CERTIFICATE-----";
+const tlsClient = new Client(databaseConnectionConfig(valid.AUTH_DATABASE_URL, syntheticCA));
+const effectiveSSL = (tlsClient as unknown as { connectionParameters: { ssl: { ca: string; rejectUnauthorized: boolean } } }).connectionParameters.ssl;
+check(effectiveSSL.ca === syntheticCA.replace(/\\n/g, "\n"));
+check(effectiveSSL.rejectUnauthorized === true);
+check(databaseConnectionConfig(valid.AUTH_DATABASE_URL).connectionString === valid.AUTH_DATABASE_URL);
 const old = process.env.NODE_ENV;
 try {
   process.env.NODE_ENV = "production";
