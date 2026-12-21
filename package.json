@@ -1,0 +1,15 @@
+{
+  "name": "netgarage-auth",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm --filter auth dev",
+    "build": "pnpm --filter auth build",
+    "lint": "pnpm --filter auth lint",
+    "typecheck": "pnpm --filter auth --filter @netgarage/auth --filter @netgarage/ui --filter @netgarage/api-client exec tsc --noEmit",
+    "test": "pnpm --filter @netgarage/auth auth:test:production"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

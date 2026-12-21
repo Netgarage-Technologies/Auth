@@ -1,0 +1,113 @@
+:root {
+  /* Apple Light Mode Palette (Canonical Default per design.md & apple-design.md) */
+  --canvas-default: #FFFFFF;
+  --canvas-subtle: #F5F5F7;
+  --canvas-inset: #EAEAEA;
+  --canvas-elevated: #FFFFFF;
+  --canvas-header: #222222;
+
+  --surface-default: #FFFFFF;
+  --surface-hover: #F5F5F7;
+  --surface-active: #EAEAEA;
+  --surface-pearl: #FAFAFC;
+  --surface-overlay: #FFFFFF;
+  --surface-glass: rgba(255, 255, 255, 0.85);
+
+  --brand-primary: #18181b;
+  --brand-hover: #27272a;
+  --brand-active: #09090b;
+  --brand-subtle: rgba(24, 24, 27, 0.05);
+  --brand-focus: #18181b;
+
+  --interactive-primary: #18181b;
+  --interactive-primary-hover: #27272a;
+  --interactive-primary-active: #09090b;
+  --interactive-secondary: #ffffff;
+  --interactive-secondary-hover: #f3f4f6;
+  --interactive-secondary-active: #e5e7eb;
+
+  --ink-primary: #1D1D1F;
+  --ink-secondary: #333333;
+  --ink-tertiary: #7A7A7A;
+  --ink-inverse: #FFFFFF;
+
+  --border-subtle: #E0E0E0;
+  --border-default: #E0E0E0;
+  --border-strong: #7A7A7A;
+  --border-focus: #0071E3;
+  --focus-ring: #4f46e5;
+
+  --status-success: #34C759;
+  --status-success-subtle: rgba(52, 199, 89, 0.12);
+  --status-warning: #FF9500;
+  --status-warning-subtle: rgba(255, 149, 0, 0.12);
+  --status-danger: #FF3B30;
+  --status-danger-subtle: rgba(255, 59, 48, 0.12);
+  --status-info: #0066CC;
+  --status-info-subtle: rgba(0, 102, 204, 0.12);
+
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+  --shadow-sm: 0 2px 4px -1px rgba(0, 0, 0, 0.08), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.10), 0 2px 4px -2px rgba(0, 0, 0, 0.05);
+  --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.15), 0 4px 8px -4px rgba(0, 0, 0, 0.08);
+}
+
+.dark {
+  --canvas-default: #0B0B0C;
+  --canvas-subtle: #141415;
+  --canvas-inset: #0B0B0C;
+  --canvas-elevated: #1C1C1E;
+  --canvas-header: #000000;
+
+  --surface-default: #1C1C1E;
+  --surface-hover: #2C2C2E;
+  --surface-active: #3A3A3C;
+  --surface-pearl: #141415;
+  --surface-overlay: #1C1C1E;
+  --surface-glass: rgba(28, 28, 30, 0.85);
+
+  --brand-primary: #ffffff;
+  --brand-hover: #f4f4f5;
+  --brand-active: #e4e4e7;
+  --brand-subtle: rgba(255, 255, 255, 0.08);
+  --brand-focus: #ffffff;
+
+  --interactive-primary: #ffffff;
+  --interactive-primary-hover: #f5f5f7;
+  --interactive-primary-active: #e5e5ea;
+  --interactive-secondary: #1c1c1e;
+  --interactive-secondary-hover: #2c2c2e;
+  --interactive-secondary-active: #3a3a3c;
+
+  --ink-primary: #F5F5F7;
+  --ink-secondary: #A1A1A6;
+  --ink-tertiary: #6E6E73;
+  --ink-inverse: #1D1D1F;
+
+  --border-subtle: #2C2C2E;
+  --border-default: #3A3A3C;
+  --border-strong: #6E6E73;
+  --border-focus: #0A84FF;
+  --focus-ring: #5e5ce6;
+
+  --status-success: #30D158;
+  --status-success-subtle: rgba(48, 209, 88, 0.15);
+  --status-warning: #FF9F0A;
+  --status-warning-subtle: rgba(255, 159, 10, 0.15);
+  --status-danger: #FF453A;
+  --status-danger-subtle: rgba(255, 69, 58, 0.15);
+  --status-info: #0A84FF;
+  --status-info-subtle: rgba(10, 132, 255, 0.15);
+
+  --shadow-none: none;
+  --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.30);
+  --shadow-sm: 0 2px 4px -1px rgba(0, 0, 0, 0.40), 0 1px 2px -1px rgba(0, 0, 0, 0.30);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.50), 0 2px 4px -2px rgba(0, 0, 0, 0.30);
+  --shadow-lg: 0 12px 24px -4px rgba(0, 0, 0, 0.60), 0 4px 8px -4px rgba(0, 0, 0, 0.40);
+}
+
+body {
+  background-color: var(--canvas-subtle);
+  color: var(--ink-primary);
+}
