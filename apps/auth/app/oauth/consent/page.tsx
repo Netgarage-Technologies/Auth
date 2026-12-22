@@ -33,7 +33,7 @@ function Consent() {
   return <AccountGate><main className="mx-auto max-w-md p-8 space-y-5">
     <h1 className="text-xl font-semibold">Continue to {clientName || "application"}?</h1>
     <p>This application is requesting access to:</p>
-    <ul className="list-disc pl-5">{(params.get("scope") || "").split(" ").filter(Boolean).map(scope => <li key={scope}>{({ openid: "Your account identifier", profile: "Your name and profile", email: "Your email address and verification status" } as Record<string, string>)[scope] || scope}</li>)}</ul>
+    <ul className="list-disc pl-5">{(params.get("scope") || "").split(" ").filter(Boolean).map(scope => <li key={scope}>{({ openid: "Your account identifier", profile: "Your name and profile", email: "Your email address and verification status", "companies:read": "Your current company memberships for companies that enable this application" } as Record<string, string>)[scope] || scope}</li>)}</ul>
     {claims && <div className="text-sm"><p>Additional requested claims:</p><pre className="whitespace-pre-wrap break-all">{claims}</pre></div>}
     <p className="text-sm">This does not grant access to your ERP workspace.</p>
     {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}

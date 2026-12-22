@@ -20,6 +20,8 @@ function AccountHome() {
       <h2 className="font-semibold">{session?.user.name}</h2>
       <p>{session?.user.email}</p>
       <p className="text-sm">{session?.user.emailVerified ? "Email verified" : "Email verification required"}</p>
+      <Link className="block text-violet-600" href="/companies">Companies & memberships</Link>
+      <Link className="block text-violet-600" href="/company-operators">Company integration controls (operators)</Link>
       <Link className="block text-violet-600" href="/security">Manage security & sessions</Link>
       <Link className="block text-violet-600" href="/applications">Register a connected application (operators)</Link>
     </section>

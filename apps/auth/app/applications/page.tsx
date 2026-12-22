@@ -7,6 +7,7 @@ import { AccountGate } from "@/src/components/account-gate";
 export default function ApplicationsPage() {
   const [name, setName] = useState("");
   const [redirect, setRedirect] = useState("");
+  const [companies, setCompanies] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [credentials, setCredentials] = useState<{ id: string; secret?: string } | null>(null);
@@ -14,7 +15,7 @@ export default function ApplicationsPage() {
     event.preventDefault(); setBusy(true); setError(""); setCredentials(null);
     try {
       const result = await providerClient.oauth2.createClient({ client_name: name.trim(), redirect_uris: [redirect.trim()],
-        scope: "openid profile email", grant_types: ["authorization_code"], response_types: ["code"],
+        scope: `openid profile email${companies ? " companies:read" : ""}`, grant_types: ["authorization_code"], response_types: ["code"],
         token_endpoint_auth_method: "client_secret_basic", application_type: "web" });
       if (result.error) throw new Error(result.error.message || "Provider operator access required");
       if (!result.data?.client_id) throw new Error("Unable to register application");
@@ -29,6 +30,7 @@ export default function ApplicationsPage() {
     <form onSubmit={submit} className="space-y-4">
       <label className="block text-sm">Application name<input required value={name} onChange={e => setName(e.target.value)} className="block w-full mt-2 rounded-lg border bg-transparent p-3"/></label>
       <label className="block text-sm">Callback URL<input required type="url" placeholder="https://codemap.netgarage.in/api/auth/callback/netgarage" value={redirect} onChange={e => setRedirect(e.target.value)} className="block w-full mt-2 rounded-lg border bg-transparent p-3"/></label>
+      <label className="block text-sm"><input type="checkbox" checked={companies} onChange={e => setCompanies(e.target.checked)}/> Request consented company membership scope (requires company feature and operator approval)</label>
       {error && <p role="alert" className="text-sm text-rose-600">{error}</p>}
       <button disabled={busy} className="rounded-lg bg-violet-600 p-3 text-white disabled:opacity-50">{busy ? "Registering…" : "Register application"}</button>
     </form>
