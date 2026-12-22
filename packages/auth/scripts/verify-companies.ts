@@ -1,0 +1,264 @@
+import assert from "node:assert/strict";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
+import { spawn, execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { readFile } from "node:fs/promises";
+import { Pool } from "pg";
+import { getMigrations } from "better-auth/db/migration";
+import { createAuth } from "../src/server-config";
+import { createProviderAuth } from "../src/provider-config";
+import { Companies, CompanyError, type Actor } from "../src/companies/store";
+import { accessSnapshot, applicationIdentity, reconcileCompany, suspend, introspectAccessToken } from "../src/companies/access";
+import { drainDeliveries, destination, publicAddress, approveApplication } from "../src/companies/webhooks";
+import { consumeCompanyEvent } from "../src/companies/consumer";
+import { Webhook } from "standardwebhooks";
+
+async function main() {
+ const adminUrl = new URL(process.env.AUTH_PROVIDER_TEST_ADMIN_URL || "");
+ if (!["127.0.0.1","localhost"].includes(adminUrl.hostname)) throw new Error("Disposable local database required");
+ const database=`ng_company_${randomUUID().replaceAll("-","")}`, admin=new Pool({connectionString:adminUrl.href});
+ await admin.query(`CREATE DATABASE ${database}`); const url=new URL(adminUrl);url.pathname=`/${database}`;
+ Object.assign(process.env,{NODE_ENV:"development",BETTER_AUTH_URL:"http://localhost:3010",BETTER_AUTH_SECRET:randomBytes(48).toString("hex"),AUTH_DATABASE_URL:url.href,AUTH_COMPANIES_ENABLED:"1"});
+ const {auth,pool:ownerPool}=createAuth(), provider=createProviderAuth(auth.options);let pool=ownerPool;let store=new Companies(pool);let checks=0;
+ admin.on("error",()=>{});
+ const runtimeRole=database+"_runtime", password=randomBytes(24).toString("hex");let roleCreated=false;
+ function check(value:unknown,label:string){assert.ok(value,label);checks++;console.log(`PASS ${label}`);}
+ async function rejects(run:()=>Promise<unknown>,label:string){await assert.rejects(run);checks++;console.log(`PASS ${label}`);}
+ const rid=()=>randomUUID();
+ const user=async(email:string,verified=true):Promise<Actor>=>{const id=rid();await pool.query('INSERT INTO ba_user(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$2,$3,now(),now())',[id,email,verified]);return{id,email,verified};};
+ try {
+  await(await getMigrations(auth.options)).runMigrations();await(await getMigrations(provider.options)).runMigrations();
+  await admin.query(`CREATE ROLE ${runtimeRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);roleCreated=true;
+  await pool.query((await readFile(new URL("../migrations/companies.sql",import.meta.url),"utf8")).replaceAll("auth_runtime",runtimeRole));
+  await pool.query((await readFile(new URL("./grant-provider-runtime.sql",import.meta.url),"utf8")).replaceAll("tenant_db",database).replaceAll("auth_runtime",runtimeRole));
+  // Consumer tables share this disposable fixture only; real consumers own their database.
+  await pool.query(await readFile(new URL("./company-consumer.sql",import.meta.url),"utf8"));
+  await pool.query(`GRANT USAGE ON SCHEMA netgarage_consumer TO ${runtimeRole}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA netgarage_consumer TO ${runtimeRole}; CREATE POLICY runtime_access ON netgarage_consumer.inbox TO ${runtimeRole} USING(true) WITH CHECK(true); CREATE POLICY runtime_access ON netgarage_consumer.reconciliation TO ${runtimeRole} USING(true) WITH CHECK(true)`);
+  const runtimeUrl=new URL(url);runtimeUrl.username=runtimeRole;runtimeUrl.password=password;pool=new Pool({connectionString:runtimeUrl.href});pool.on("error",()=>{});store=new Companies(pool);
+  check((await pool.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='company_identity' AND rowsecurity")).rows[0].n===11,"all company tables have RLS enabled");
+  const guards=await pool.query("SELECT rolbypassrls,rolsuper FROM pg_roles WHERE rolname=current_user");check(!guards.rows[0].rolbypassrls&&!guards.rows[0].rolsuper,"company suite uses restricted runtime role");
+  const owner=await user("owner@example.test"), second=await user("second@example.test"), member=await user("member@example.test"), outsider=await user("outsider@example.test"), unverified=await user("new@example.test",false);
+  const operator={...await user("operator@example.test"),operator:true};
+  const verificationLinks=new Map<string,string>();
+  auth.options.emailVerification!.sendVerificationEmail=async({user,url})=>{verificationLinks.set(user.email,url);};
+  const signupResponse=await auth.handler(new Request("http://localhost:3010/api/auth/sign-up/email",{method:"POST",headers:{"Content-Type":"application/json",Origin:"http://localhost:3010"},body:JSON.stringify({email:"signup@example.test",name:"Signup fixture",password:"Synthetic-company-password-123",callbackURL:"/company-invitation"})}));
+  check(signupResponse.ok&&verificationLinks.has("signup@example.test"),"new invited user uses existing signup/email-verification handler");
+  const created=(await pool.query('SELECT id,email,"emailVerified" FROM ba_user WHERE email=$1',["signup@example.test"])).rows[0];
+  const signupActor:Actor={id:created.id,email:created.email,verified:false};
+  const company=(await store.create(owner,"Acme",rid())).id;
+  check((await store.list(owner)).length===1,"company creation persists owner membership");
+  check((await store.list(outsider)).length===0,"company IDs do not grant membership");
+  await rejects(()=>store.details(outsider,company),"cross-company access denied");
+  await rejects(()=>store.create(unverified,"No",rid()),"unverified company creation denied");
+  await rejects(()=>store.change(owner,company,"leave",{},rid()),"last owner cannot leave");
+  const invitation=await store.invite(owner,company,member.email,"member",rid());
+  const persisted=(await pool.query("SELECT digest FROM company_identity.invitation WHERE id=$1",[invitation.id])).rows[0].digest;
+  check(!persisted.includes(invitation.secret) && persisted.length===64,"only invitation digest is persisted");
+  await rejects(()=>store.accept(outsider,invitation.secret,rid()),"mismatched invitation email denied");
+  await store.accept(member,invitation.secret,rid());
+  const signupInvitation=await store.invite(owner,company,signupActor.email,"member",rid());
+  await rejects(()=>store.accept(signupActor,signupInvitation.secret,rid()),"signup alone cannot accept an invitation");
+  const verification=await auth.handler(new Request(verificationLinks.get(signupActor.email)!));
+  check(verification.status===302,"existing verification returns to invitation-safe callback");signupActor.verified=true;
+  await store.accept(signupActor,signupInvitation.secret,rid());check((await store.list(signupActor)).length===1,"real new-user signup and verification resume invitation acceptance");
+  await rejects(()=>store.accept(member,invitation.secret,rid()),"invitation replay denied");
+  await rejects(()=>store.change(member,company,"role",{user_id:member.id,role:"admin"},rid()),"self elevation denied");
+  const mailBefore=(await pool.query("SELECT COALESCE(sum(count),0)::int n FROM company_identity.rate_limit WHERE bucket LIKE 'mail:global:%'")).rows[0].n;
+  await rejects(()=>store.invite(member,company,outsider.email,"admin",rid()),"members cannot invite or elevate");
+  check((await pool.query("SELECT COALESCE(sum(count),0)::int n FROM company_identity.rate_limit WHERE bucket LIKE 'mail:global:%'")).rows[0].n===mailBefore,"unauthorized invitations cannot consume global email quota");
+  const adminInvite=await store.invite(owner,company,second.email,"admin",rid());await store.accept(second,adminInvite.secret,rid());
+  await rejects(()=>store.change(second,company,"remove",{user_id:owner.id},rid()),"admin cannot remove owner");
+  await rejects(()=>store.change(second,company,"role",{user_id:owner.id,role:"member"},rid()),"admin cannot demote owner");
+  const stale=await store.invite(second,company,outsider.email,"member",rid());
+  await store.change(owner,company,"role",{user_id:second.id,role:"member"},rid());
+  await rejects(()=>store.accept(outsider,stale.secret,rid()),"acceptance checks current inviter authority");
+  const expired=await store.invite(owner,company,outsider.email,"member",rid());
+  await pool.query("UPDATE company_identity.invitation SET expires_at=now()-interval '1 second' WHERE id=$1",[expired.id]);
+  await rejects(()=>store.accept(outsider,expired.secret,rid()),"expired invitation denied");
+  const revoked=await store.invite(owner,company,unverified.email,"member",rid());
+  await rejects(()=>store.accept(unverified,revoked.secret,rid()),"invited new account must verify email");
+  await pool.query('UPDATE ba_user SET "emailVerified"=true WHERE id=$1',[unverified.id]);unverified.verified=true;
+  await store.accept(unverified,revoked.secret,rid());check((await store.list(unverified)).length===1,"newly verified account accepts original invitation");
+  const cancel=await store.invite(owner,company,"cancel@example.test","member",rid());
+  await store.change(owner,company,"cancel-invitation",{invitation_id:cancel.id},rid());
+  const canceledUser=await user("cancel@example.test");await rejects(()=>store.accept(canceledUser,cancel.secret,rid()),"revoked invitation denied");
+  // Two owners concurrently leave: exactly one can commit.
+  await pool.query("UPDATE company_identity.membership SET role='owner' WHERE company_id=$1 AND user_id=$2",[company,second.id]);
+  const leaves=await Promise.allSettled([store.change(owner,company,"leave",{},rid()),store.change(second,company,"leave",{},rid())]);
+  check(leaves.filter(v=>v.status==="fulfilled").length===1,"concurrent owner removal preserves an owner");
+  const remaining=(await pool.query("SELECT user_id FROM company_identity.membership WHERE company_id=$1 AND role='owner'",[company])).rows[0].user_id;
+  const currentOwner=remaining===owner.id?owner:second;
+  const rrCompany=(await store.create(owner,"Repeatable read fixture",rid())).id;
+  await pool.query("INSERT INTO company_identity.membership(company_id,user_id,role) VALUES($1,$2,'owner')",[rrCompany,member.id]);
+  const first=await pool.connect(),secondConnection=await pool.connect();
+  try {
+    await first.query("BEGIN ISOLATION LEVEL REPEATABLE READ");await secondConnection.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+    await first.query("SELECT id FROM company_identity.company WHERE id=$1",[rrCompany]);await secondConnection.query("SELECT id FROM company_identity.company WHERE id=$1",[rrCompany]);
+    await first.query("DELETE FROM company_identity.membership WHERE company_id=$1 AND user_id=$2",[rrCompany,owner.id]);
+    await secondConnection.query("DELETE FROM company_identity.membership WHERE company_id=$1 AND user_id=$2",[rrCompany,member.id]);
+    const commits=await Promise.allSettled([first.query("COMMIT"),secondConnection.query("COMMIT")]);
+    check(commits.filter(v=>v.status==='fulfilled').length===1,"database owner constraint prevents repeatable-read write skew");
+  } finally {await first.query("ROLLBACK").catch(()=>{});await secondConnection.query("ROLLBACK").catch(()=>{});first.release();secondConnection.release();}
+  await rejects(()=>pool.query("DELETE FROM company_identity.membership WHERE company_id=$1 AND role='owner'",[company]),"database constraint rejects direct last-owner deletion");
+  await pool.query('INSERT INTO ba_oauth_client(id,"clientId",name,"redirectUris") VALUES($1,$1,$1,\'[]\')',["app"]);
+  await pool.query("INSERT INTO company_identity.application(client_id,registered_client_id,issuer,name) VALUES('app','app','http://localhost:3010/api/oidc','CodeMap')");
+  check((await accessSnapshot(store,"app",member)).companies.length===0,"client approval does not enable every company");
+  await rejects(()=>store.change(member,company,"application",{client_id:"app",enabled:true},rid()),"member cannot enable applications");
+  await store.change(currentOwner,company,"application",{client_id:"app",enabled:true},rid());
+  check((await accessSnapshot(store,"app",member)).companies[0].application_enabled,"owner explicitly enables company application access");
+  const request=new Request('https://auth.example/api/company-access/v1',{headers:{Authorization:`Basic ${Buffer.from('app:synthetic').toString('base64')}`,'X-NetGarage-Access-Token':'synthetic'}});
+  const claims={active:true,iss:'http://localhost:3010/api/oidc',client_id:'app',sub:member.id,scope:'openid companies:read',exp:Math.floor(Date.now()/1000)+300};
+  check((await applicationIdentity(request,store,async()=>claims)).actor.id===member.id,"application API binds introspected token subject and client");
+  await rejects(()=>applicationIdentity(request,store,async()=>({...claims,scope:'openid'})),"missing company consent denied");
+  await rejects(()=>applicationIdentity(request,store,async()=>({...claims,client_id:'other'})),"token from another client denied");
+  await rejects(()=>applicationIdentity(request,store,async()=>({...claims,exp:1})),"expired access token denied");
+  // Exercise real provider registration, consent, code+PKCE exchange and introspection.
+  process.env.AUTH_PROVIDER_ADMIN_EMAILS=signupActor.email;
+  const cookie=verification.headers.getSetCookie().map(v=>v.split(";")[0]).join("; ");
+  async function oidc(path:string,body?:object|URLSearchParams,basic?:string) {
+    return provider.handler(new Request("http://localhost:3010/api/oidc"+path,{method:body?"POST":"GET",headers:{Cookie:cookie,Origin:"http://localhost:3010",...(body?{"Content-Type":body instanceof URLSearchParams?"application/x-www-form-urlencoded":"application/json"}:{}),...(basic?{Authorization:basic}:{})},body:body?(body instanceof URLSearchParams?body:JSON.stringify(body)):undefined}));
+  }
+  const registration=await oidc('/oauth2/create-client',{client_name:'Company fixture',redirect_uris:['https://app.example.test/callback'],scope:'openid profile email companies:read',grant_types:['authorization_code'],response_types:['code'],token_endpoint_auth_method:'client_secret_basic',application_type:'web'});
+  if(!registration.ok) { const failure=await registration.json(); throw new Error(`Local OIDC registration rejected: ${registration.status} ${failure.code || ""} ${failure.message || ""}`); }
+  check(registration.ok,"real provider registers explicit company scope for operator");
+  const registered=await registration.json();
+  const verifier=randomBytes(32).toString('base64url');
+  const query=new URLSearchParams({client_id:registered.client_id,redirect_uri:'https://app.example.test/callback',response_type:'code',scope:'openid profile email companies:read',state:'fixture-state',nonce:'fixture-nonce',code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256'});
+  const consent=await oidc('/oauth2/authorize?'+query);
+  check(consent.headers.get('location')?.includes('/oauth/consent'),"company scope requires real user consent");
+  const accepted=await oidc('/oauth2/consent',{accept:true,oauth_query:new URL(consent.headers.get('location')!,'http://localhost:3010').search.slice(1)});
+  const callback=new URL((await accepted.json()).url);
+  let basic='Basic '+Buffer.from(registered.client_id+':'+registered.client_secret).toString('base64');
+  const tokenResponse=await oidc('/oauth2/token',new URLSearchParams({grant_type:'authorization_code',code:callback.searchParams.get('code')!,redirect_uri:'https://app.example.test/callback',code_verifier:verifier}),basic);
+  check(tokenResponse.ok,"company-consented authorization code exchanges using PKCE");
+  const tokens=await tokenResponse.json();
+  const tokenClaims=JSON.parse(Buffer.from(tokens.id_token.split('.')[1],'base64url').toString());
+  check(!tokenClaims.companies&&!tokenClaims.organizations,"memberships are not published in ID tokens");
+  await rejects(()=>approveApplication(store,member,{client_id:registered.client_id,name:'Denied',active:true},rid()),"company members cannot approve platform clients");
+  await approveApplication(store,operator,{client_id:registered.client_id,name:'Fixture',active:true},rid());
+  await store.change(currentOwner,company,'application',{client_id:registered.client_id,enabled:true},rid());
+  const realRequest=new Request('https://auth.example/api/company-access/v1',{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.access_token}});
+  const realIdentity=await applicationIdentity(realRequest,store,(b,t)=>introspectAccessToken(provider,b,t));
+  check(realIdentity.actor.id===signupActor.id,"real client authentication and token introspection authorize company API");
+  check((await accessSnapshot(store,realIdentity.client,realIdentity.actor,company)).companies[0].application_enabled,"real consent plus explicit company enablement permits lookup");
+  if(process.env.AUTH_COMPANY_TEST_NEXT_RUNTIME==='1') {
+    const listener=createServer();await new Promise<void>(r=>listener.listen(0,'127.0.0.1',r));
+    const port=(listener.address() as {port:number}).port;await new Promise<void>(r=>listener.close(()=>r()));
+    const publicOrigin='https://auth.netgarage.test',runtimeBase=`http://127.0.0.1:${port}`;
+    const child=spawn(process.execPath,[createRequire(import.meta.url).resolve('next/dist/bin/next'),'start','-p',String(port),'-H','127.0.0.1'],{
+      cwd:fileURLToPath(new URL('../../../apps/auth',import.meta.url)),stdio:['ignore','ignore','ignore'],
+      env:{...process.env,NODE_ENV:'production',AUTH_DATABASE_URL:runtimeUrl.href,BETTER_AUTH_URL:publicOrigin,NEXT_PUBLIC_AUTH_URL:publicOrigin,NEXT_PUBLIC_AUTH_PRODUCT_MODE:'provider',AUTH_COMPANIES_ENABLED:'1',AUTH_API_AUDIENCE:'netgarage-api',AUTH_EMAIL_FROM:'accounts@netgarage.test',RESEND_API_KEY:'synthetic-unused',AUTH_TRUSTED_ORIGINS:publicOrigin,API_BASE_URL:'',NEXT_PUBLIC_API_URL:''},
+    });
+    try {
+      let ready=false;
+      for(let attempt=0;attempt<80;attempt++) {if(child.exitCode!==null)throw new Error('Local Next fixture exited');ready=await fetch(runtimeBase+'/login').then(r=>r.ok).catch(()=>false);if(ready)break;await new Promise(r=>setTimeout(r,250));}
+      check(ready,'company-enabled Next production server starts');
+      const signedIn=await fetch(runtimeBase+'/api/auth/sign-in/email',{method:'POST',headers:{Origin:publicOrigin,'Content-Type':'application/json'},body:JSON.stringify({email:signupActor.email,password:'Synthetic-company-password-123'})});
+      check(signedIn.ok,'real Next login accepts verified invited account');
+      const browserCookie=signedIn.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+      const browserHeaders={Cookie:browserCookie,Origin:publicOrigin,'Content-Type':'application/json'};
+      check((await fetch(runtimeBase+'/api/companies/v1',{headers:{Cookie:browserCookie}})).ok,'Next company API authenticates real browser session');
+      const deniedWrite=await fetch(runtimeBase+`/api/companies/v1/${company}/profile`,{method:'POST',headers:browserHeaders,body:JSON.stringify({name:'not allowed'})});
+      check(deniedWrite.status===404,'Next company API enforces member write boundary');
+      const createdResponse=await fetch(runtimeBase+'/api/companies/v1',{method:'POST',headers:browserHeaders,body:JSON.stringify({name:'Runtime fixture'})});
+      check(createdResponse.status===201,'Next company API creates company transaction from verified session');
+      check((await fetch(runtimeBase+'/api/companies/v1',{method:'POST',headers:{...browserHeaders,Origin:'https://untrusted.example'},body:JSON.stringify({name:'denied'})})).status===403,'Next company writes reject cross-origin requests');
+      const appResponse=await fetch(runtimeBase+`/api/company-access/v1?company_id=${company}`,{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.access_token}});
+      check(appResponse.ok&&(await appResponse.json()).issuer===publicOrigin+'/api/oidc','Next membership API validates real client and user access token');
+      check((await fetch(runtimeBase+'/api/company-access/v1',{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.id_token}})).status===401,'Next membership API rejects ID tokens as API credentials');
+      check((await fetch(runtimeBase+'/api/company-access/v1',{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.access_token,Cookie:browserCookie}})).status===403,'Next membership API rejects browser-cookie credential mixing');
+      check((await fetch(runtimeBase+'/api/company-worker')).status===401,'Next worker rejects unauthenticated scheduling');
+    } finally {if(child.exitCode===null){child.kill('SIGTERM');await new Promise(r=>child.once('exit',r));}}
+  }
+  const rotatedResponse=await oidc('/oauth2/client/rotate-secret',{client_id:registered.client_id});
+  check(rotatedResponse.ok,"existing provider supports confidential client secret rotation");
+  const rotated=await rotatedResponse.json();
+  await rejects(()=>introspectAccessToken(provider,basic,tokens.access_token),"previous OIDC client secret is rejected after rotation");
+  basic='Basic '+Buffer.from(registered.client_id+':'+rotated.client_secret).toString('base64');
+  check((await introspectAccessToken(provider,basic,tokens.access_token)).active===true,"new client secret authenticates without silently revoking company enablement");
+  const before=BigInt((await accessSnapshot(store,"app",member)).companies[0].version);
+  await store.change(currentOwner,company,"role",{user_id:member.id,role:"admin"},rid());
+  const after=(await accessSnapshot(store,"app",member)).companies[0];check(after.role==='admin'&&BigInt(after.version)>before,"role change is immediately authoritative and versioned");
+  const snapshot=await reconcileCompany(store,"app",member,company);check(snapshot.members.some(m=>m.sub===member.id&&m.role==='admin'),"reconciliation returns current membership snapshot");
+  await suspend(store,operator,"company",company,false,rid());check(!(await accessSnapshot(store,"app",member)).companies[0].company_active,"company suspension propagated to API");
+  await rejects(()=>store.change(member,company,"profile",{name:"x"},rid()),"suspended company mutations denied");
+  await suspend(store,operator,"company",company,true,rid());
+  await suspend(store,operator,"user",member.id,false,rid());
+  await rejects(()=>applicationIdentity(request,store,async()=>claims),"suspended user cannot use a still-introspected token");
+  await rejects(()=>pool.query('INSERT INTO ba_session(id,"userId",token,"expiresAt","createdAt","updatedAt") VALUES($1,$2,$1,now()+interval \'1 hour\',now(),now())',[rid(),member.id]),"suspension database guard blocks new identity session");
+  await suspend(store,operator,"user",member.id,true,rid());
+  await suspend(store,operator,"user",signupActor.id,false,rid());
+  const blockedLogin=await auth.handler(new Request('http://localhost:3010/api/auth/sign-in/email',{method:'POST',headers:{Origin:'http://localhost:3010','Content-Type':'application/json'},body:JSON.stringify({email:signupActor.email,password:'Synthetic-company-password-123'})}));
+  check(!blockedLogin.ok,"suspended verified account cannot create a session through real login");
+  check((await introspectAccessToken(provider,basic,tokens.access_token)).active===false,"suspension revokes a real issued OAuth access token");
+  await suspend(store,operator,"user",signupActor.id,true,rid());
+  const reactivatedLogin=await auth.handler(new Request('http://localhost:3010/api/auth/sign-in/email',{method:'POST',headers:{Origin:'http://localhost:3010','Content-Type':'application/json'},body:JSON.stringify({email:signupActor.email,password:'Synthetic-company-password-123'})}));
+  check(reactivatedLogin.ok,"reactivated account can authenticate again");
+  const signoutCookie=reactivatedLogin.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
+  const deletedClient=await provider.handler(new Request('http://localhost:3010/api/oidc/oauth2/delete-client',{method:'POST',headers:{Origin:'http://localhost:3010','Content-Type':'application/json',Cookie:signoutCookie},body:JSON.stringify({client_id:registered.client_id})}));
+  check(deletedClient.ok,"existing OIDC client deletion remains available with company references");
+  const tombstone=(await pool.query('SELECT active,registered_client_id FROM company_identity.application WHERE client_id=$1',[registered.client_id])).rows[0];
+  check(tombstone&&!tombstone.active&&tombstone.registered_client_id===null,"OIDC deletion retains an inactive company integration tombstone");
+  check((await pool.query("SELECT 1 FROM company_identity.event WHERE type='application.revoked' AND payload->>'subject'=$1",[registered.client_id])).rowCount===1,"OIDC deletion emits durable application revocation event");
+  await auth.handler(new Request('http://localhost:3010/api/auth/sign-out',{method:'POST',headers:{Origin:'http://localhost:3010','Content-Type':'application/json',Cookie:signoutCookie},body:'{}'}));
+  check((await store.list(signupActor)).some(c=>c.id===company),"browser logout retains company membership and application enablement");
+  await store.change(currentOwner,company,"remove",{user_id:member.id},rid());
+  await rejects(()=>accessSnapshot(store,"app",member,company),"membership removal immediately closes application access");
+  // Receiver fixture models atomic inbox deduplication and monotonic versions.
+  const secret='whsec_'+randomBytes(32).toString('base64'),wh=new Webhook(secret),seen=new Set<string>();let version=0n;let received=0;let delivery:{body:string;headers:Record<string,string>}|undefined;
+  process.env.AUTH_COMPANY_WEBHOOK_URLS='https://hooks.example.test/netgarage';process.env.AUTH_COMPANY_WEBHOOK_KEYS=JSON.stringify({test:secret});
+  await pool.query("UPDATE company_identity.application SET webhook_url='https://hooks.example.test/netgarage',key_id='test' WHERE client_id='app'");
+  await store.change(currentOwner,company,"profile",{name:"New name"},rid());
+  const receiver=async(_url:URL,body:string,headers:Record<string,string>)=>{
+    delivery={body,headers};
+    const payload=wh.verify(body,headers) as {id:string;company_version:string};
+    const result=await consumeCompanyEvent(store.pool,body,headers,[secret],'http://localhost:3010/api/oidc');
+    if(result.duplicate)return;
+    seen.add(payload.id);if(BigInt(payload.company_version)>version)version=BigInt(payload.company_version);received++;
+  };
+  const batch=await drainDeliveries(store,receiver);check(batch.completed===1&&received===1,"durable delivery is Standard Webhooks authenticated");
+  await pool.query("UPDATE company_identity.delivery SET state='pending',next_at=now() WHERE state='delivered'");await drainDeliveries(store,receiver);check(received===1,"duplicate delivery idempotently consumed");
+  check((await consumeCompanyEvent(store.pool,delivery!.body,delivery!.headers,['whsec_'+randomBytes(32).toString('base64'),secret],'http://localhost:3010/api/oidc')).duplicate,"consumer supports overlapping signing-key rotation");
+  await rejects(()=>consumeCompanyEvent(store.pool,delivery!.body+' ',delivery!.headers,[secret],'http://localhost:3010/api/oidc'),"consumer rejects altered raw-body signatures");
+  const highVersion=version;
+  const reorderedId=rid(),reorderedBody=JSON.stringify({id:reorderedId,schema_version:1,issuer:'http://localhost:3010/api/oidc',company_id:company,company_version:'1',created_at:new Date().toISOString()}),reorderedTime=new Date();
+  await receiver(new URL('https://hooks.example.test/netgarage'),reorderedBody,{'webhook-id':reorderedId,'webhook-timestamp':String(Math.floor(reorderedTime.getTime()/1000)),'webhook-signature':wh.sign(reorderedId,reorderedTime,reorderedBody)});
+  check(version===highVersion,"fresh but reordered event cannot roll authorization version backward");
+  check(BigInt((await pool.query("SELECT required_version FROM netgarage_consumer.reconciliation WHERE company_id=$1",[company])).rows[0].required_version)===highVersion,"durable consumer inbox keeps monotonic reconciliation version");
+  const oldBody=JSON.stringify({id:rid(),company_version:'1'}),oldId=rid(),oldTime=new Date(Date.now()-3600_000);
+  await rejects(async()=>wh.verify(oldBody,{'webhook-id':oldId,'webhook-timestamp':String(Math.floor(oldTime.getTime()/1000)),'webhook-signature':wh.sign(oldId,oldTime,oldBody)}),"receiver rejects stale signed delivery replay");
+  await store.change(currentOwner,company,"profile",{name:"Failure fixture"},rid());
+  await drainDeliveries(store,async()=>{throw new Error('fixture unavailable');});
+  check((await pool.query("SELECT 1 FROM company_identity.delivery WHERE state='pending' AND attempts=1 AND next_at>now()")).rowCount===1,"delivery failure persists retry backoff");
+  const reconciled=await reconcileCompany(store,"app",currentOwner,company);check(reconciled.companies[0].name==='Failure fixture',"authoritative reconciliation works after notification failure");
+  await rejects(async()=>destination('https://evil.example/hook'),"unapproved webhook destinations denied");
+  check(!publicAddress('127.0.0.1')&&!publicAddress('::ffff:127.0.0.1')&&!publicAddress('169.254.169.254')&&publicAddress('1.1.1.1'),"SSRF address guard rejects local and metadata IPs");
+  const versions=(await pool.query("SELECT version FROM company_identity.event WHERE company_id=$1 ORDER BY version",[company])).rows.map(r=>BigInt(r.version));
+  check(versions.every((v,i)=>!i||v>versions[i-1]),"events carry ordered company versions");
+  const child=await promisify(execFile)(process.execPath,['--input-type=module','-e',`import pg from 'pg';const p=new pg.Pool({connectionString:process.env.COMPANY_TEST_DB});try{const r=await p.query('SELECT count(*)::int n FROM company_identity.membership WHERE user_id=$1 AND company_id=$2',[process.env.COMPANY_TEST_SUB,process.env.COMPANY_TEST_COMPANY]);process.stdout.write(String(r.rows[0].n));}finally{await p.end();}`],{env:{...process.env,COMPANY_TEST_DB:runtimeUrl.href,COMPANY_TEST_SUB:currentOwner.id,COMPANY_TEST_COMPANY:company}});
+  check(child.stdout.trim()==='1',"independent process reads persisted company membership using runtime credentials");
+  await pool.end();const restartedPool=new Pool({connectionString:runtimeUrl.href});restartedPool.on("error",()=>{});pool=restartedPool;store=new Companies(restartedPool);
+  check((await store.list(currentOwner)).some(c=>c.id===company),"memberships persist after connection/process replacement");
+  await restartedPool.query("UPDATE company_identity.delivery SET state='running',lease='00000000-0000-4000-8000-000000000001',next_at=now()-interval '1 second' WHERE state='pending'");
+  check((await drainDeliveries(store,receiver)).completed===1,"pending event delivery resumes after restart");
+  await store.change(currentOwner,company,"application",{client_id:"app",enabled:false},rid());
+  check(!(await accessSnapshot(store,"app",currentOwner,company)).companies[0].application_enabled,"application revocation immediately authoritative");
+  check((await drainDeliveries(store,receiver)).completed===1,"revoked application receives final revocation event");
+  await store.change(currentOwner,company,"application",{client_id:"app",enabled:true},rid());
+  await restartedPool.query('UPDATE ba_oauth_client SET disabled=true WHERE "clientId"=$1',['app']);
+  check((await restartedPool.query("SELECT active FROM company_identity.application WHERE client_id='app'")).rows[0].active===false,"library client disablement revokes platform company access");
+  check((await drainDeliveries(store,receiver)).completed===1,"client disablement suppresses stale deliveries and sends final revocation");
+  const resentUser=await user('resend@example.test');
+  const previousInvite=await store.invite(currentOwner,company,resentUser.email,'member',rid());
+  const replacementInvite=await store.invite(currentOwner,company,resentUser.email,'member',rid());
+  await rejects(()=>store.accept(resentUser,previousInvite.secret,rid()),"resending invitation invalidates the previous secret");
+  await store.accept(resentUser,replacementInvite.secret,rid());check((await store.list(resentUser)).some(c=>c.id===company),"replacement invitation accepts exactly once");
+  await store.create(outsider,"Limit 1",rid());await store.create(outsider,"Limit 2",rid());await store.create(outsider,"Limit 3",rid());
+  await rejects(()=>store.create(outsider,"Limit 4",rid()),"company creation limit enforced by server");
+  await restartedPool.end();console.log(`${checks} company integration checks passed`);
+ } finally {if(store.pool!==pool)await store.pool.end().catch(()=>{});await pool.end().catch(()=>{});await ownerPool.end().catch(()=>{});await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);if(roleCreated)await admin.query(`DROP ROLE ${runtimeRole}`);await admin.end();}
+}
+main().catch(error=>{console.error("Company verification failed:",error instanceof Error?error.message:"Unknown fixture error");process.exitCode=1;});

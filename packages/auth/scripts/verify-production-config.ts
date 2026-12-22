@@ -45,6 +45,10 @@ const effectiveSSL = (tlsClient as unknown as { connectionParameters: { ssl: { c
 check(effectiveSSL.ca === syntheticCA.replace(/\\n/g, "\n"));
 check(effectiveSSL.rejectUnauthorized === true);
 check(databaseConnectionConfig(valid.AUTH_DATABASE_URL).connectionString === valid.AUTH_DATABASE_URL);
+check(productionConfigErrors({ ...valid, AUTH_COMPANIES_ENABLED: "1" }).length === 0);
+check(productionConfigErrors({ ...valid, AUTH_COMPANIES_ENABLED: "invalid" }).length > 0);
+check(productionConfigErrors({ ...valid, AUTH_COMPANIES_ENABLED: "1", CRON_SECRET: "short" }).length > 0);
+check(productionConfigErrors({ ...valid, AUTH_COMPANIES_ENABLED: "1", AUTH_COMPANY_WEBHOOK_KEYS: '{"fixture":"short"}' }).length > 0);
 const old = process.env.NODE_ENV;
 try {
   process.env.NODE_ENV = "production";

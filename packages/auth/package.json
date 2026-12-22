@@ -10,7 +10,10 @@
     "./client": "./src/client.ts",
     "./provider-client": "./src/provider-client.ts",
     "./urls": "./src/auth-options.ts",
-    "./middleware": "./src/middleware.ts"
+    "./middleware": "./src/middleware.ts",
+    "./companies": "./src/companies/handler.ts",
+    "./company-store": "./src/companies/store.ts",
+    "./company-events": "./src/companies/consumer.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",
@@ -19,12 +22,14 @@
     "@node-rs/argon2": "2.2.2",
     "@vercel/functions": "^4.0.5",
     "better-auth": "1.7.30",
+    "ipaddr.js": "2.5.0",
     "next": "16.4.5",
     "nodemailer": "10.6.6",
     "pg": "8.23.1",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "server-only": "0.0.1",
+    "standardwebhooks": "1.4.2",
     "ws": "8.23.0"
   },
   "devDependencies": {
@@ -42,6 +47,8 @@
     "auth:import": "tsx scripts/import-users.ts",
     "auth:check": "node --import tsx scripts/check-production.ts",
     "auth:migrate:provider": "node --import tsx scripts/migrate-provider.ts",
-    "auth:test:production": "node --import tsx scripts/verify-production-config.ts"
+    "auth:test:production": "node --import tsx scripts/verify-production-config.ts",
+    "auth:test:companies": "node --import tsx scripts/verify-companies.ts",
+    "auth:migrate:companies": "node --import tsx scripts/migrate-companies.ts"
   }
 }

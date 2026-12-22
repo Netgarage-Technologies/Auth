@@ -14,4 +14,6 @@ export function getProviderServer() {
   return provider;
 }
 
+export function getIdentityPool() { instance ??= createAuth(); return instance.pool; }
+
 export { createAuthHandler } from "./server-handler";

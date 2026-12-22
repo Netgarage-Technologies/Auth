@@ -46,6 +46,17 @@ export function productionConfigErrors(env: Environment): string[] {
   if (domain && (!base || !domain.includes(".") || domain === "vercel.app" || domain.endsWith(".vercel.app") || !(base.hostname === domain || base.hostname.endsWith(`.${domain}`)))) {
     errors.push("AUTH_COOKIE_DOMAIN must be a domain you control containing the auth hostname; leave it unset for isolated previews");
   }
+  if (env.AUTH_COMPANIES_ENABLED && !["0", "1"].includes(env.AUTH_COMPANIES_ENABLED)) errors.push("AUTH_COMPANIES_ENABLED must be 0 or 1");
+  if (env.AUTH_COMPANIES_ENABLED === "1") {
+    if (env.CRON_SECRET && env.CRON_SECRET.length < 32) errors.push("CRON_SECRET must contain at least 32 characters when configured");
+    if (env.AUTH_COMPANY_WEBHOOK_KEYS) {
+      try {
+        const keys = JSON.parse(env.AUTH_COMPANY_WEBHOOK_KEYS);
+        if (!keys || typeof keys !== "object" || Array.isArray(keys)) throw new Error();
+        for (const value of Object.values(keys)) if (typeof value !== "string" || !value.startsWith("whsec_") || Buffer.from(value.slice(6), "base64").length < 32) throw new Error();
+      } catch { errors.push("AUTH_COMPANY_WEBHOOK_KEYS must map key references to Standard Webhooks secrets of at least 32 bytes"); }
+    }
+  }
   return errors;
 }
 

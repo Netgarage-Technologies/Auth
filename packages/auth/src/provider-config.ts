@@ -5,7 +5,7 @@ import { oauthProvider } from "@better-auth/oauth-provider";
 // Separate issuer, endpoints and signing keys prevent OIDC tokens being
 // confused with the existing ERP session-to-API token bridge.
 export function createProviderAuth(core: BetterAuthOptions) {
-  const origin = process.env.BETTER_AUTH_URL || "http://localhost:3010";
+  const origin = new URL(process.env.BETTER_AUTH_URL || "http://localhost:3010").origin;
   return betterAuth({
     ...core,
     basePath: "/api/oidc",
@@ -23,7 +23,7 @@ export function createProviderAuth(core: BetterAuthOptions) {
         loginPage: "/oauth/login",
         consentPage: "/oauth/consent",
         signup: { page: "/oauth/signup" },
-        scopes: ["openid", "profile", "email"],
+        scopes: ["openid", "profile", "email", ...(process.env.AUTH_COMPANIES_ENABLED === "1" ? ["companies:read"] : [])],
         requireOpenId: true,
         grantTypes: ["authorization_code"],
         codeExpiresIn: 600,

@@ -6,7 +6,7 @@ import { Pool } from "pg";
 import { databaseConnectionConfig } from "./database-config";
 import { verify } from "@node-rs/argon2";
 import { hashPassword, verifyPassword } from "better-auth/crypto";
-import nodemailer from "nodemailer";
+import { sendAuthEmail } from "./email";
 import { productionConfigErrors } from "./production-config";
 import { attachDatabasePool } from "@vercel/functions/db-connections";
 
@@ -37,31 +37,7 @@ export function createAuth() {
   pool.on("error", () => console.error("Authentication database pool connection failed"));
   const isPlatformAdmin = (email: string) => (process.env.PLATFORM_ADMIN_EMAILS || "")
     .split(",").some((candidate) => candidate.trim().toLowerCase() === email.toLowerCase());
-  const sendEmail = async (to: string, subject: string, url: string) => {
-    const from = process.env.AUTH_EMAIL_FROM;
-    if (!from) throw new Error("AUTH_EMAIL_FROM must be configured for authentication email");
-    if (process.env.RESEND_API_KEY) {
-      const result = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ from, to: [to], subject, text: `${subject}\n\n${url}\n\nIf you did not request this, you can ignore this email.` }),
-      });
-      if (!result.ok) throw new Error("Authentication email delivery failed");
-      return;
-    }
-    if (!process.env.SMTP_HOST) throw new Error("Configure SMTP_HOST or RESEND_API_KEY for authentication email");
-    await nodemailer.createTransport({
-      host: process.env.SMTP_HOST,
-      port: Number(process.env.SMTP_PORT || 587),
-      secure: process.env.SMTP_PORT === "465",
-      requireTLS: production,
-      connectionTimeout: 10_000,
-      greetingTimeout: 10_000,
-      socketTimeout: 15_000,
-      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } : undefined,
-    }).sendMail({ from, to, subject, text: `${subject}\n\n${url}` });
-  };
+  const sendEmail = sendAuthEmail;
   const ssoAdministrationPaths = new Set([
     "/sso/register", "/sso/update-provider", "/sso/delete-provider",
     "/sso/request-domain-verification", "/sso/verify-domain",
@@ -75,6 +51,10 @@ export function createAuth() {
     disabledPaths: process.env.NEXT_PUBLIC_AUTH_PRODUCT_MODE === "provider"
       ? ["/token", "/sign-in/sso", ...ssoAdministrationPaths] : [],
     database: pool,
+    ...(process.env.AUTH_COMPANIES_ENABLED === "1" ? { databaseHooks: { session: { create: { before: async (session: { userId: string }) => {
+      const blocked = await pool.query("SELECT 1 FROM company_identity.user_status WHERE user_id=$1 AND NOT active", [session.userId]);
+      if (blocked.rowCount) throw new APIError("FORBIDDEN", { message: "Account unavailable" });
+    } } } } } : {}),
     trustedOrigins: getTrustedAuthOrigins(),
     user: { modelName: "ba_user" },
     session: { modelName: "ba_session", expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
