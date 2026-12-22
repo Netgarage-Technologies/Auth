@@ -1,5 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "pnpm --filter @netgarage/auth auth:check && pnpm exec next build --webpack"
+  "buildCommand": "pnpm --filter @netgarage/auth auth:check && pnpm exec next build --webpack",
+  "crons": [
+    {
+      "path": "/api/company-worker",
+      "schedule": "0 2 * * *"
+    }
+  ]
 }
