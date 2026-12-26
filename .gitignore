@@ -24,6 +24,7 @@ build/
 !**/next.config.*
 !**/postcss.config.*
 !apps/auth/vercel.json
+!apps/auth/app/.well-known/jwks.json/
 !**/composer.json
 service-account.json
 RustBackendKey.json
