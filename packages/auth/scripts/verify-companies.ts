@@ -34,11 +34,24 @@ async function main() {
   await admin.query(`CREATE ROLE ${runtimeRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);roleCreated=true;
   await pool.query((await readFile(new URL("../migrations/companies.sql",import.meta.url),"utf8")).replaceAll("auth_runtime",runtimeRole));
   await pool.query((await readFile(new URL("./grant-provider-runtime.sql",import.meta.url),"utf8")).replaceAll("tenant_db",database).replaceAll("auth_runtime",runtimeRole));
+  const legacy=rid(),existing=await user("migration@example.test"),pending=rid();
+  await pool.query("BEGIN");
+  await pool.query("INSERT INTO company_identity.company(id,name,created_by) VALUES($1,'Legacy',$2)",[legacy,existing.id]);
+  await pool.query("INSERT INTO company_identity.membership(company_id,user_id,role) VALUES($1,$2,'owner')",[legacy,existing.id]);
+  await pool.query("INSERT INTO company_identity.invitation(id,company_id,email,role,inviter,digest,expires_at) VALUES($1,$2,'pending@example.test','member',$3,$4,now()+interval '1 day')",[pending,legacy,existing.id,randomBytes(32).toString("hex")]);
+  await pool.query("COMMIT");
+  const unified=(await readFile(new URL("../migrations/unified.sql",import.meta.url),"utf8")).replaceAll("auth_runtime",runtimeRole);
+  await pool.query(unified); await pool.query(unified);
+  check((await pool.query('SELECT 1 FROM ba_organization o JOIN ba_member m ON m."organizationId"=o.id JOIN ba_invitation i ON i."organizationId"=o.id WHERE o.id=$1 AND i.id=$2 AND m."userId"=$3',[legacy,pending,existing.id])).rowCount===1,"populated native backfill is idempotent");
   // Consumer tables share this disposable fixture only; real consumers own their database.
   await pool.query(await readFile(new URL("./company-consumer.sql",import.meta.url),"utf8"));
   await pool.query(`GRANT USAGE ON SCHEMA netgarage_consumer TO ${runtimeRole}; GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES IN SCHEMA netgarage_consumer TO ${runtimeRole}; CREATE POLICY runtime_access ON netgarage_consumer.inbox TO ${runtimeRole} USING(true) WITH CHECK(true); CREATE POLICY runtime_access ON netgarage_consumer.reconciliation TO ${runtimeRole} USING(true) WITH CHECK(true)`);
   const runtimeUrl=new URL(url);runtimeUrl.username=runtimeRole;runtimeUrl.password=password;pool=new Pool({connectionString:runtimeUrl.href});pool.on("error",()=>{});store=new Companies(pool);
-  check((await pool.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='company_identity' AND rowsecurity")).rows[0].n===11,"all company tables have RLS enabled");
+  check((await pool.query("SELECT count(*)::int n FROM pg_tables WHERE schemaname='company_identity' AND rowsecurity")).rows[0].n===12,"all company tables have RLS enabled");
+  await rejects(()=>pool.query("DELETE FROM company_identity.audit_logs WHERE false"),"runtime cannot delete audit history");
+  const {sharedLimits}=await import("../src/limits");
+  const quotas=await Promise.all(Array.from({length:12},()=>sharedLimits(pool).consume("fixture",{window:60,max:5})));
+  check(quotas.filter(q=>q.allowed).length===5,"concurrent serverless rate limit is atomic");
   const guards=await pool.query("SELECT rolbypassrls,rolsuper FROM pg_roles WHERE rolname=current_user");check(!guards.rows[0].rolbypassrls&&!guards.rows[0].rolsuper,"company suite uses restricted runtime role");
   const owner=await user("owner@example.test"), second=await user("second@example.test"), member=await user("member@example.test"), outsider=await user("outsider@example.test"), unverified=await user("new@example.test",false);
   const operator={...await user("operator@example.test"),operator:true};
@@ -92,7 +105,7 @@ async function main() {
   const remaining=(await pool.query("SELECT user_id FROM company_identity.membership WHERE company_id=$1 AND role='owner'",[company])).rows[0].user_id;
   const currentOwner=remaining===owner.id?owner:second;
   const rrCompany=(await store.create(owner,"Repeatable read fixture",rid())).id;
-  await pool.query("INSERT INTO company_identity.membership(company_id,user_id,role) VALUES($1,$2,'owner')",[rrCompany,member.id]);
+  await pool.query("INSERT INTO ba_member(id,\"organizationId\",\"userId\",role,\"createdAt\") VALUES(gen_random_uuid(),$1,$2,'owner',now())",[rrCompany,member.id]);
   const first=await pool.connect(),secondConnection=await pool.connect();
   try {
     await first.query("BEGIN ISOLATION LEVEL REPEATABLE READ");await secondConnection.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
@@ -118,6 +131,14 @@ async function main() {
   // Exercise real provider registration, consent, code+PKCE exchange and introspection.
   process.env.AUTH_PROVIDER_ADMIN_EMAILS=signupActor.email;
   const cookie=verification.headers.getSetCookie().map(v=>v.split(";")[0]).join("; ");
+  const liveActor={...signupActor,headers:new Headers({cookie,origin:"http://localhost:3010"})};
+  const nativeOrg=await store.create(liveActor,"Native",rid());
+  await store.change(liveActor,nativeOrg.id,"profile",{name:"Renamed"},rid());
+  check((await store.details(liveActor,nativeOrg.id)).company.name==="Renamed","session-backed native organization profile hook");
+  await store.change(liveActor,nativeOrg.id,"create-role",{name:"analyst",apps:["codemap"]},rid());
+  check((await store.details(liveActor,nativeOrg.id)).customRoles.includes("analyst"),"owner creates organization-scoped dynamic role");
+  const nativeInvite=await store.invite(liveActor,nativeOrg.id,"native@example.test","member",rid());
+  check(!!nativeInvite.id,"native invitation and digest created through scoped session");
   async function oidc(path:string,body?:object|URLSearchParams,basic?:string) {
     return provider.handler(new Request("http://localhost:3010/api/oidc"+path,{method:body?"POST":"GET",headers:{Cookie:cookie,Origin:"http://localhost:3010",...(body?{"Content-Type":body instanceof URLSearchParams?"application/x-www-form-urlencoded":"application/json"}:{}),...(basic?{Authorization:basic}:{})},body:body?(body instanceof URLSearchParams?body:JSON.stringify(body)):undefined}));
   }
@@ -141,6 +162,19 @@ async function main() {
   await approveApplication(store,operator,{client_id:registered.client_id,name:'Fixture',active:true},rid());
   await store.change(currentOwner,company,'application',{client_id:registered.client_id,enabled:true},rid());
   const realRequest=new Request('https://auth.example/api/company-access/v1',{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.access_token}});
+  await pool.query(`UPDATE ba_oauth_client SET client_type='first_party',verified=true,product='codemap',"skipConsent"=true WHERE "clientId"=$1`,[registered.client_id]);
+  const unset=await pool.query('SELECT "activeOrganizationId" FROM ba_session WHERE "userId"=$1',[signupActor.id]);
+  await pool.query('UPDATE ba_session SET "activeOrganizationId"=$1 WHERE "userId"=$2',[nativeOrg.id,signupActor.id]);
+  const wrongOrg=await oidc('/oauth2/authorize?'+query);
+  check(!wrongOrg.headers.get("location")?.includes("code="),"disabled first-party organization receives no authorization code");
+  await pool.query('UPDATE ba_session SET "activeOrganizationId"=$1 WHERE "userId"=$2',[unset.rows[0]?.activeOrganizationId,signupActor.id]);
+  const firstAuth=await oidc('/oauth2/authorize?'+query);
+  check(firstAuth.headers.get("location")?.startsWith("https://app.example.test/callback?code=")||new URL(firstAuth.headers.get("location")||"http://localhost").searchParams.has("code"),"enabled first-party app bypasses external consent");
+  const exchange=await oidc('/oauth2/token',new URLSearchParams({grant_type:'authorization_code',code:new URL(firstAuth.headers.get("location")!).searchParams.get("code")!,redirect_uri:'https://app.example.test/callback',code_verifier:verifier}),basic);
+  check(exchange.ok&&(await exchange.json()).organization_id===company,"first party token bound to enabled organization");
+  await pool.query(`UPDATE ba_oauth_client SET client_type='client_project',verified=false,product=NULL,"skipConsent"=false WHERE "clientId"=$1`,[registered.client_id]);
+  const repeatConsent=await oidc('/oauth2/authorize?'+query);
+  check(repeatConsent.headers.get('location')?.includes('/oauth/consent'),"external client cannot inherit first-party consent bypass");
   const realIdentity=await applicationIdentity(realRequest,store,(b,t)=>introspectAccessToken(provider,b,t));
   check(realIdentity.actor.id===signupActor.id,"real client authentication and token introspection authorize company API");
   check((await accessSnapshot(store,realIdentity.client,realIdentity.actor,company)).companies[0].application_enabled,"real consent plus explicit company enablement permits lookup");
@@ -166,6 +200,16 @@ async function main() {
       const createdResponse=await fetch(runtimeBase+'/api/companies/v1',{method:'POST',headers:browserHeaders,body:JSON.stringify({name:'Runtime fixture'})});
       check(createdResponse.status===201,'Next company API creates company transaction from verified session');
       check((await fetch(runtimeBase+'/api/companies/v1',{method:'POST',headers:{...browserHeaders,Origin:'https://untrusted.example'},body:JSON.stringify({name:'denied'})})).status===403,'Next company writes reject cross-origin requests');
+      check((await fetch(runtimeBase+'/api/account',{headers:browserHeaders})).ok,"authenticated account portal loads connected grants");
+      check((await fetch(runtimeBase+'/.well-known/jwks.json')).ok,"public JWKS alias uses provider keys");
+      const service=randomBytes(32).toString("base64url");
+      await ownerPool.query("INSERT INTO company_identity.service_key(digest,organization_id,client_id,expires_at) VALUES($1,$2,$3,now()+interval '1 day')",[createHash("sha256").update(service).digest("hex"),company,registered.client_id]);
+      await ownerPool.query('UPDATE ba_oauth_client SET verified=true WHERE "clientId"=$1',[registered.client_id]);
+      const reconcile=(org:string)=>fetch(runtimeBase+'/api/internal/reconcile?organization_id='+org,{headers:{Authorization:"Bearer "+service}});
+      check((await reconcile(company)).status===403,"external reconciliation requires organization owner consent");
+      await ownerPool.query(`UPDATE ba_oauth_client SET client_type='first_party',product='codemap',"skipConsent"=true WHERE "clientId"=$1`,[registered.client_id]);
+      check((await reconcile(company)).ok&&(await reconcile(nativeOrg.id)).status===403,"reconciliation key bounded to one enabled organization");
+      await ownerPool.query(`UPDATE ba_oauth_client SET client_type='client_project',product=NULL,"skipConsent"=false WHERE "clientId"=$1`,[registered.client_id]);
       const appResponse=await fetch(runtimeBase+`/api/company-access/v1?company_id=${company}`,{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.access_token}});
       check(appResponse.ok&&(await appResponse.json()).issuer===publicOrigin+'/api/oidc','Next membership API validates real client and user access token');
       check((await fetch(runtimeBase+'/api/company-access/v1',{headers:{Authorization:basic,'X-NetGarage-Access-Token':tokens.id_token}})).status===401,'Next membership API rejects ID tokens as API credentials');
@@ -173,6 +217,22 @@ async function main() {
       check((await fetch(runtimeBase+'/api/company-worker')).status===401,'Next worker rejects unauthenticated scheduling');
     } finally {if(child.exitCode===null){child.kill('SIGTERM');await new Promise(r=>child.once('exit',r));}}
   }
+  const offlineRegistration=await oidc('/oauth2/create-client',{client_name:'Refresh fixture',redirect_uris:['https://app.example.test/callback'],scope:'openid offline_access',grant_types:['authorization_code','refresh_token'],response_types:['code'],token_endpoint_auth_method:'client_secret_basic',application_type:'web'});
+  const offline=await offlineRegistration.json();
+  check(offlineRegistration.ok&&offline.client_id,"operator registers refresh-capable client");
+  const offlineQuery=new URLSearchParams(query);
+  offlineQuery.set("client_id",offline.client_id);offlineQuery.set("scope","openid offline_access");offlineQuery.set("prompt","consent");
+  const prompt=await oidc('/oauth2/authorize?'+offlineQuery);
+  const decision=await oidc('/oauth2/consent',{accept:true,oauth_query:new URL(prompt.headers.get("location")!,"http://localhost:3010").search.slice(1)});
+  const code=new URL((await decision.json()).url).searchParams.get("code")!;
+  const offlineBasic="Basic "+Buffer.from(offline.client_id+":"+offline.client_secret).toString("base64");
+  const grant=await oidc('/oauth2/token',new URLSearchParams({grant_type:"authorization_code",code,redirect_uri:"https://app.example.test/callback",code_verifier:verifier}),offlineBasic);
+  const issued=await grant.json();
+  check(grant.ok&&issued.refresh_token,"explicit offline consent issues refresh token");
+  const refresh=()=>oidc('/oauth2/token',new URLSearchParams({grant_type:"refresh_token",refresh_token:issued.refresh_token}),offlineBasic);
+  const renewed=await refresh(),replacement=await renewed.json();
+  check(renewed.ok&&replacement.refresh_token&&replacement.refresh_token!==issued.refresh_token,"provider rotates refresh tokens");
+  check(!(await refresh()).ok,"provider rejects rotated refresh token reuse");
   const rotatedResponse=await oidc('/oauth2/client/rotate-secret',{client_id:registered.client_id});
   check(rotatedResponse.ok,"existing provider supports confidential client secret rotation");
   const rotated=await rotatedResponse.json();
@@ -245,7 +305,7 @@ async function main() {
   await restartedPool.query("UPDATE company_identity.delivery SET state='running',lease='00000000-0000-4000-8000-000000000001',next_at=now()-interval '1 second' WHERE state='pending'");
   check((await drainDeliveries(store,receiver)).completed===1,"pending event delivery resumes after restart");
   await store.change(currentOwner,company,"application",{client_id:"app",enabled:false},rid());
-  check(!(await accessSnapshot(store,"app",currentOwner,company)).companies[0].application_enabled,"application revocation immediately authoritative");
+  await rejects(()=>accessSnapshot(store,"app",currentOwner,company),"revocation hides organization metadata immediately");
   check((await drainDeliveries(store,receiver)).completed===1,"revoked application receives final revocation event");
   await store.change(currentOwner,company,"application",{client_id:"app",enabled:true},rid());
   await restartedPool.query('UPDATE ba_oauth_client SET disabled=true WHERE "clientId"=$1',['app']);
