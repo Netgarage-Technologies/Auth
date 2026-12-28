@@ -81,3 +81,15 @@ Before release, test real WebAuthn enrollment and authentication on the intended
 ### Local results
 
 On Node 24 with disposable PostgreSQL, 108 company checks, 73 provider checks and 32 configuration checks passed. The Next production build, workspace type check and production dependency audit passed. Lint reported the pre-existing ERP register page effect warning. Deployment targets Node 22. No live tenant, hosted email, hardware authenticator, production app credential or live receiver was used. Integration snippets are examples for downstream applications and have not been run in those applications.
+
+## Trusted identity-only applications
+
+Apply packages/auth/migrations/identity-only.sql as database owner after unified.sql and before deploying the identity-only policy. It adds identity_only=false to existing registrations and preserves company grant validation. Deploy the new provider before promoting any client. This ordering keeps existing clients on their current policy throughout rollout.
+
+An operator may classify an individually reviewed in-house registration as first_party with identity_only=true, verified=true, skipConsent=true, requirePKCE=true, its product and exact HTTPS trusted_origin. Keep scopes and redirectUris unchanged. Identity-only registrations must use client_secret_basic, public subjects and web callbacks, and their scopes must contain openid and be a subset of openid, profile and email. The database rejects other scopes. Check the application owner, callback ownership and deployed client before updating one row. Do not grant company integration approval or company membership as part of identity trust.
+
+Identity-only authorization works for accounts without company membership or an active organization. Its tokens contain no organization claims or permissions, cannot reference a company, and cannot authorize company APIs. Disabled registrations and suspended users remain denied. Explicit prompt=consent remains supported. External clients still require consent. Existing first-party company applications still require an enabled organization and matching application permission.
+
+The runtime registration/update API cannot assign identity_only or verified. Trust remains an operator database action. To remove trust, atomically set identity_only=false, client_type=client_project, verified=false, skipConsent=false, product=NULL and trusted_origin=NULL, preserving scopes and callbacks. To roll back provider code, first remove identity-only trust from all affected clients and revoke their existing OAuth grants using the operator process. Keep the additive column and grant constraints while investigating. The older provider requires company enablement for any first-party app.
+
+Run the disposable PostgreSQL company suite with pnpm --filter @netgarage/auth auth:test:companies using a loopback-only AUTH_PROVIDER_TEST_ADMIN_URL. It exercises the actual provider, token exchange, API denial, scope constraints, suspension, external consent, company authorization and idempotent migration.
