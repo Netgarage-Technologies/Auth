@@ -55,8 +55,8 @@ export default function ApplicationsPage() {
   return (
     <AccountGate>
       <main className="mx-auto max-w-xl p-8 space-y-6">
-        <Link className="text-sm text-violet-600" href="/">
-          Back to account
+        <Link className="text-sm text-violet-600" href="/dashboard">
+          Back to dashboard
         </Link>
         <h1 className="text-xl font-semibold">
           Register a connected application
@@ -81,7 +81,7 @@ export default function ApplicationsPage() {
             <input
               required
               type="url"
-              placeholder="https://codemap.netgarage.in/api/auth/callback/netgarage"
+              placeholder="https://app.example.com/api/auth/callback/netgarage"
               value={redirect}
               onChange={(e) => setRedirect(e.target.value)}
               className="block w-full mt-2 rounded-lg border bg-transparent p-3"

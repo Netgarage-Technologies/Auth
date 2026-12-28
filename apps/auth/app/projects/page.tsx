@@ -13,6 +13,7 @@ type Project = {
 export default function AuthProjectsPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   async function load() {
     const response = await fetch("/api/project-admin");
@@ -26,6 +27,7 @@ export default function AuthProjectsPage() {
       .catch((error) => setError(error.message));
   }, []);
   async function save(project: Project) {
+    setNotice("");
     setBusy(true);
     setError("");
     try {
@@ -40,6 +42,7 @@ export default function AuthProjectsPage() {
       if (!response.ok)
         throw Error((await response.json()).error || "Unable to save project.");
       await load();
+      setNotice(project.name + " saved.");
     } catch (error) {
       setError(
         error instanceof Error ? error.message : "Unable to save project.",
@@ -51,8 +54,9 @@ export default function AuthProjectsPage() {
   return (
     <AccountGate>
       <main className="mx-auto max-w-xl space-y-6 p-6">
-        <Link href="/account">Back to account</Link>
+        <Link href="/dashboard">Back to dashboard</Link>
         <h1 className="text-2xl font-semibold">Auth projects</h1>
+        {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
         <ul className="space-y-4">
           {projects.map((project) => (
@@ -62,6 +66,29 @@ export default function AuthProjectsPage() {
                 {project.slug} · {project.origin} ·{" "}
                 {project.enabled ? "Active" : "Disabled"}
               </p>
+              <form
+                key={project.name}
+                className="space-y-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void save({
+                    ...project,
+                    name: String(new FormData(event.currentTarget).get("name")),
+                  });
+                }}
+              >
+                <label>
+                  Project name
+                  <input
+                    name="name"
+                    className="block w-full mt-2"
+                    maxLength={80}
+                    defaultValue={project.name}
+                    required
+                  />
+                </label>
+                <button disabled={busy}>Save name</button>
+              </form>
               <label>
                 <input
                   type="checkbox"
@@ -80,6 +107,12 @@ export default function AuthProjectsPage() {
                 className="block underline"
                 disabled={busy}
                 onClick={() =>
+                  (!project.enabled ||
+                    window.confirm(
+                      "Disable sign-in and session access for " +
+                        project.name +
+                        "?",
+                    )) &&
                   void save({ ...project, enabled: !project.enabled })
                 }
               >
@@ -93,6 +126,12 @@ export default function AuthProjectsPage() {
           onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
+            if (projects.some((project) => project.slug === form.get("slug"))) {
+              setError(
+                "That slug is already in use. Edit the existing project above.",
+              );
+              return;
+            }
             void save({
               slug: String(form.get("slug")),
               name: String(form.get("name")),
@@ -103,6 +142,10 @@ export default function AuthProjectsPage() {
           }}
         >
           <h2 className="font-semibold">Create project</h2>
+          <p>
+            Use the slug of a provisioned database. The origin is permanent. To
+            offer NetGarage sign-in, register an OAuth client first.
+          </p>
           <label className="block">
             Name{" "}
             <input

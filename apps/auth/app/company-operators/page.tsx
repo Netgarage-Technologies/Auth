@@ -18,7 +18,7 @@ export default function OperatorPage() {
   }, [session?.user.id]);
   async function act(body: object) { setBusy(true); setError(""); try { await companyRequest("/api/company-operators/v1", body); await load(); } catch(e) { setError((e as Error).message); } finally { setBusy(false); } }
   const field = "block w-full border rounded-lg p-3 bg-transparent mt-1";
-  return <AccountGate><main className="mx-auto max-w-2xl p-5 sm:p-10 space-y-6"><Link href="/">Back to account</Link><h1 className="text-2xl font-semibold">Company platform controls</h1><p>Provider operators only. These controls are separate from company administration.</p>
+  return <AccountGate><main className="mx-auto max-w-2xl p-5 sm:p-10 space-y-6"><Link href="/dashboard">Back to dashboard</Link><h1 className="text-2xl font-semibold">Company platform controls</h1><p>Provider operators only. These controls are separate from company administration.</p>
     {error && <p role="alert">{error}</p>}{loading && <p role="status">Loading operator controls…</p>}
     {data && <>
       <section className="border rounded-xl p-4 space-y-3"><h2 className="font-semibold">Approved applications</h2>{!data.applications.length && <p>No approved company integrations.</p>}<ul>{data.applications.map(a => <li key={a.client_id} className="py-2 break-all">{a.name} · {a.client_id} · {a.active ? "active" : "disabled"} · {a.webhook_url || "No webhook"} · key reference {a.key_id || "none"}</li>)}</ul>

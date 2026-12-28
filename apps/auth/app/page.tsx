@@ -1,14 +1,34 @@
 "use client";
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authClient, sanitizeRedirectUrl } from "@netgarage/auth";
-import { Logo } from "@netgarage/ui";
+import {
+  ArrowUpRight,
+  Building2,
+  LayoutGrid,
+  ShieldCheck,
+  UserRound,
+} from "lucide-react";
 import { AccountGate } from "@/src/components/account-gate";
 
 function AccountHome() {
   const { data: session } = authClient.useSession();
+  const [operator, setOperator] = useState("");
+  useEffect(() => {
+    if (!session?.user.emailVerified) return;
+    const controller = new AbortController();
+    fetch("/api/company-operators/v1?view=access", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((response) => {
+        if (response.ok) setOperator(session.user.id);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [session?.user.id, session?.user.emailVerified]);
   const params = useSearchParams();
   const target = sanitizeRedirectUrl(
     params.get("redirect_url") || params.get("callbackUrl"),
@@ -20,37 +40,45 @@ function AccountHome() {
   return (
     <AccountGate>
       <main className="mx-auto max-w-xl p-6 sm:p-10 space-y-6">
-        <Logo size={36} />
-        <h1 className="text-2xl font-semibold">Your NetGarage account</h1>
-        <section className="rounded-2xl border border-[var(--border-subtle)] p-6 space-y-3">
-          <h2 className="font-semibold">{session?.user.name}</h2>
-          <p>{session?.user.email}</p>
-          <p className="text-sm">
-            {session?.user.emailVerified
-              ? "Email verified"
-              : "Email verification required"}
-          </p>
-          <Link className="block text-violet-600" href="/account">
-            Account, passkeys & connected apps
+        <h1>My account</h1>
+        <section className="profile">
+          <div className="avatar">
+            {session?.user.name?.slice(0, 1).toUpperCase()}
+          </div>
+          <div>
+            <h2>{session?.user.name}</h2>
+            <p>{session?.user.email}</p>
+            <p>
+              {session?.user.emailVerified
+                ? "Email verified"
+                : "Email verification required"}
+            </p>
+          </div>
+        </section>
+        <div className="shortcuts">
+          <Link href="/account">
+            <UserRound />
+            Profile & connected apps
+            <ArrowUpRight />
           </Link>
-          {process.env.NEXT_PUBLIC_AUTH_PROJECTS_ENABLED === "1" && (
-            <Link className="block text-violet-600" href="/projects">
-              Manage auth projects
+          <Link href="/security">
+            <ShieldCheck />
+            Security & sessions
+            <ArrowUpRight />
+          </Link>
+          <Link href="/companies">
+            <Building2 />
+            Companies & memberships
+            <ArrowUpRight />
+          </Link>
+          {operator && operator === session?.user.id && (
+            <Link href="/dashboard">
+              <LayoutGrid />
+              Admin dashboard
+              <ArrowUpRight />
             </Link>
           )}
-          <Link className="block text-violet-600" href="/companies">
-            Companies & memberships
-          </Link>
-          <Link className="block text-violet-600" href="/company-operators">
-            Company integration controls (operators)
-          </Link>
-          <Link className="block text-violet-600" href="/security">
-            Manage security & sessions
-          </Link>
-          <Link className="block text-violet-600" href="/applications">
-            Register a connected application (operators)
-          </Link>
-        </section>
+        </div>
         {process.env.NEXT_PUBLIC_AUTH_PRODUCT_MODE !== "provider" && (
           <section className="space-y-3">
             <h2 className="font-semibold">Business workspace</h2>

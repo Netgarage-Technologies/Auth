@@ -58,3 +58,15 @@ AUTH_PROVIDER_TEST_ADMIN_URL=postgresql://postgres@127.0.0.1:15459/postgres \
 ```
 
 Keep database credentials, project proxy keys, and signing secrets out of the repository. Rotate a proxy key by coordinating server configuration on both sides. A project-specific login and verification email delivery should be checked at its real HTTPS origin after setup.
+
+## Operator dashboard
+
+Open **My account → Admin dashboard** at `/dashboard` with an active verified account listed in `AUTH_PROVIDER_ADMIN_EMAILS`. The dashboard uses the unified company schema, the identity-only migration and `AUTH_COMPANIES_ENABLED=1`. Operators need a session created within the last ten minutes to change access. The external app and project registration screens have their own server authorization checks.
+
+The overview counts NetGarage users and unexpired central sessions. The chart counts new central sessions per UTC day, including today. Project identities are excluded from those figures. Use **Users** or **Sessions** and select the project by name and slug to query its own database. Search by email, display name or exact user ID. A project suspension ends that user's current project sessions and prevents new sessions. Reactivation requires another sign-in. Client-owned sessions outside this service have their own lifetimes.
+
+Before upgrading an existing isolated database, rerun the provisioning command from step 4 for its slug. This installs the local suspension column and session triggers. The operator service checks the database binding before looking up identities. A disabled project must be enabled before its directory can be queried.
+
+**NetGarage apps** lists first-party clients. **OAuth clients** lists external clients. Registering an app creates an external client. First-party classification and consent bypass require separate reviewed server configuration. Disabling an OAuth registration removes stored access and refresh tokens and revokes company integrations. Re-enabling it does not restore those integrations.
+
+Project operations write to the project database and log the action in the central audit database. These are independent commits. If an operation times out, refresh the directory to check the outcome before retrying. Central session and client actions use a single transaction for the change and the audit entry.
