@@ -182,7 +182,12 @@ async function main() {
   check(identityRegistration.ok,"identity client registration succeeds");
   const identity=await identityRegistration.json();
   const original=(await pool.query('SELECT scopes,"redirectUris" FROM ba_oauth_client WHERE "clientId"=$1',[identity.client_id])).rows[0];
-  await pool.query(`UPDATE ba_oauth_client SET client_type='first_party',verified=true,product='codemap',trusted_origin='https://identity.example.test',identity_only=true,"skipConsent"=true,"requirePKCE"=true WHERE "clientId"=$1`,[identity.client_id]);
+  const activation=(await readFile(new URL("./trust-codemap.sql",import.meta.url),"utf8"))
+    .replaceAll('YdyYBsvmrmQCbcTPKQFGlSmHfxBhUJkJ', identity.client_id)
+    .replaceAll('https://codemap.netgarage.in/auth/callback', 'https://identity.example.test/callback')
+    .replaceAll('https://codemap.netgarage.in', 'https://identity.example.test');
+  await pool.query(activation);
+  await pool.query(activation);
   await rejects(()=>pool.query(`UPDATE ba_oauth_client SET scopes='["openid","companies:read"]' WHERE "clientId"=$1`,[identity.client_id]),"identity-only client cannot acquire company scopes");
   check((await store.list(outsider)).length===0 && await resolveAccess(pool,identity.client_id,outsider.id)===undefined,"account without memberships can use trusted identity-only policy");
   await suspend(store,operator,"user",outsider.id,false,rid());
