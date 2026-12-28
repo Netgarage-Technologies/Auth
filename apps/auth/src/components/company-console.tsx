@@ -51,7 +51,13 @@ export async function companyRequest(path: string, body?: object) {
   return data;
 }
 const field = "block w-full rounded-lg border bg-transparent p-3 mt-1";
-export function CompanyConsole() {
+export function CompanyConsole({
+  fromCodeMap,
+  creationEnabled,
+}: {
+  fromCodeMap: boolean;
+  creationEnabled: boolean;
+}) {
   const { data: session } = authClient.useSession();
   const generation = useRef(0);
   const [companies, setCompanies] = useState<Company[]>([]),
@@ -63,6 +69,7 @@ export function CompanyConsole() {
   const [name, setName] = useState(""),
     [email, setEmail] = useState(""),
     [role, setRole] = useState("member");
+  const [createdName, setCreatedName] = useState("");
   const load = useCallback(async () => {
     const ticket = ++generation.current;
     try {
@@ -85,7 +92,7 @@ export function CompanyConsole() {
     }
   }, [selected]);
   useEffect(() => {
-    if (!session?.user.id) return;
+    if (fromCodeMap || !session?.user.id) return;
     const counter = generation;
     const ticket = ++counter.current;
     void Promise.all([
@@ -111,7 +118,7 @@ export function CompanyConsole() {
     return () => {
       counter.current++;
     };
-  }, [selected, session?.user.id]);
+  }, [fromCodeMap, selected, session?.user.id]);
   async function act(action: string, body: object = {}) {
     setBusy(true);
     setError("");
@@ -129,18 +136,75 @@ export function CompanyConsole() {
   }
   async function create(event: FormEvent) {
     event.preventDefault();
+    if (busy || !session) return;
+    const companyName = name.trim();
+    if (!companyName) {
+      setError("Enter an organization name.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const value = await companyRequest("/api/companies/v1", { name });
+      const value = await companyRequest("/api/companies/v1", { name: companyName });
       setName("");
-      setLoading(true);
-      setSelected(value.id);
+      if (fromCodeMap) {
+        setCreatedName(companyName);
+      } else {
+        setLoading(true);
+        setSelected(value.id);
+      }
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
+  }
+  const createForm = (
+    <form onSubmit={create} className="rounded-xl border p-4 space-y-3">
+      {!fromCodeMap && <h2 className="font-semibold">Create a company</h2>}
+      <p className="text-sm">Verified users may create up to three {fromCodeMap ? "organizations" : "companies"}.</p>
+      <label className="block">
+        {fromCodeMap ? "Organization name" : "Company name"}
+        <input
+          required
+          maxLength={120}
+          className={field}
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      <button disabled={busy} className="rounded bg-violet-600 p-3 text-white">
+        {fromCodeMap ? "Create organization" : "Create company"}
+      </button>
+    </form>
+  );
+  if (fromCodeMap) {
+    return (
+      <AccountGate>
+        <main className="mx-auto max-w-lg p-5 sm:p-10 space-y-6">
+          <a className="text-violet-600" href="https://codemap.netgarage.in/?view=dashboard&page=settings">Return to CodeMap</a>
+          <h1 className="text-2xl font-semibold">Create a NetGarage organization</h1>
+          {!creationEnabled ? (
+            <p role="alert">Organization creation is currently unavailable.</p>
+          ) : createdName ? (
+            <>
+              <p role="status"><strong>{createdName}</strong> was created. You’re the owner.</p>
+              <Link className="text-violet-600" href="/companies">Manage organizations and memberships</Link>
+            </>
+          ) : (
+            <>
+              <p>Your organization will be available to connected NetGarage apps.</p>
+              <div className="space-y-1">
+                <p className="break-all">Signed in as <strong>{session?.user.email}</strong></p>
+                <Link className="text-violet-600" href="/login?add=1&redirect_url=%2Fcompanies%3Ffrom%3Dcodemap">Use a different NetGarage account</Link>
+              </div>
+              {error && <p role="alert" className="rounded-lg border border-rose-500 p-3">{error}</p>}
+              {createForm}
+            </>
+          )}
+        </main>
+      </AccountGate>
+    );
   }
   const owner = details?.company.role === "owner",
     manager = owner || details?.company.role === "admin";
@@ -198,28 +262,7 @@ export function CompanyConsole() {
             invitation.
           </p>
         )}
-        <form onSubmit={create} className="rounded-xl border p-4 space-y-3">
-          <h2 className="font-semibold">Create a company</h2>
-          <p className="text-sm">
-            Verified users may create up to three companies.
-          </p>
-          <label className="block">
-            Company name
-            <input
-              required
-              maxLength={120}
-              className={field}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-          </label>
-          <button
-            disabled={busy}
-            className="rounded bg-violet-600 p-3 text-white"
-          >
-            Create company
-          </button>
-        </form>
+        {createForm}
         {details && !loading && (
           <>
             <section className="rounded-xl border p-4 space-y-3">

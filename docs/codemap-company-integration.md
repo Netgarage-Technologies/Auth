@@ -1,6 +1,8 @@
 # CodeMap company integration
 
-No CodeMap files are changed by this Auth task. The public CodeMap origin responded successfully during inspection; its deployed implementation/session policy still needs a separate CodeMap integration review.
+CodeMap's **Create organization** action opens `/companies?from=codemap` on the hosted NetGarage Auth provider. The page uses the signed-in NetGarage account and the same `/api/companies/v1` creation endpoint as the company console. The verified creator becomes the owner and can return to CodeMap after confirmation. The Auth deployment must have company identity enabled and its existing company migration applied.
+
+The steps below apply when adding company-scoped resources or authorization to CodeMap. The hosted creation link uses CodeMap's existing identity-only registration.
 
 1. Keep CodeMap's own database, repository authorization, agent grants, shared memory and application roles. Identify a person by `(issuer, sub)` and a company by the Auth company UUID. Do not turn Auth `owner/admin/member` directly into CodeMap repository administrator or billing access.
 2. Implement CodeMap's OIDC callback with its existing supported library before registering the exact callback. Register a separate confidential CodeMap client per environment, using `client_secret_basic`, code+S256 PKCE and `openid profile email companies:read`. An operator approves that client for company access; each company owner explicitly enables CodeMap.
