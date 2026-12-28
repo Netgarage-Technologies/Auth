@@ -14,7 +14,10 @@
     "./companies": "./src/companies/handler.ts",
     "./company-store": "./src/companies/store.ts",
     "./sign-in-button": "./src/sign-in-button.tsx",
-    "./company-events": "./src/companies/consumer.ts"
+    "./company-events": "./src/companies/consumer.ts",
+    "./projects": "./src/projects.ts",
+    "./project-proxy": "./src/project-proxy.ts",
+    "./project-form": "./src/project-form.tsx"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",
@@ -52,6 +55,7 @@
     "auth:migrate:provider": "node --import tsx scripts/migrate-provider.ts",
     "auth:test:production": "node --import tsx scripts/verify-production-config.ts",
     "auth:test:companies": "node --import tsx scripts/verify-companies.ts",
-    "auth:migrate:companies": "node --import tsx scripts/migrate-companies.ts"
+    "auth:migrate:companies": "node --import tsx scripts/migrate-companies.ts",
+    "auth:provision-project": "node --import tsx scripts/provision-project.ts"
   }
 }

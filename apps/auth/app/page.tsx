@@ -33,6 +33,11 @@ function AccountHome() {
           <Link className="block text-violet-600" href="/account">
             Account, passkeys & connected apps
           </Link>
+          {process.env.NEXT_PUBLIC_AUTH_PROJECTS_ENABLED === "1" && (
+            <Link className="block text-violet-600" href="/projects">
+              Manage auth projects
+            </Link>
+          )}
           <Link className="block text-violet-600" href="/companies">
             Companies & memberships
           </Link>
