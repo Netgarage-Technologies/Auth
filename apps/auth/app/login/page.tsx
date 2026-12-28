@@ -1,10 +1,11 @@
 "use client";
 
 import { Suspense, useEffect, useState, type FormEvent } from "react";
+import { ArrowRight, Fingerprint } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { authClient, sanitizeRedirectUrl } from "@netgarage/auth";
-import { Logo } from "@netgarage/ui";
+import { PasswordField } from "@/src/components/auth-shell";
 import { clearAuthToken } from "@netgarage/api-client";
 
 function Login() {
@@ -78,13 +79,18 @@ function Login() {
     }
   };
   return (
-    <main className="min-h-screen grid place-items-center bg-[var(--canvas-subtle)] p-6">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm space-y-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-default)] p-8 shadow-xl"
-      >
-        <Logo size={32} />
-        <h1 className="text-xl font-semibold">Sign in to NetGarage</h1>
+    <main>
+      <form onSubmit={submit} className="identity">
+        <div>
+          <h1>{mfa ? "Verify your identity" : "Welcome back"}</h1>
+          <p>
+            {mfa
+              ? backup
+                ? "Enter a saved recovery code."
+                : "Enter the code from your authenticator app."
+              : "Sign in to your NetGarage account."}
+          </p>
+        </div>
         {error && (
           <p role="alert" className="text-sm text-rose-600">
             {error}
@@ -100,7 +106,7 @@ function Login() {
             {backup ? "Recovery code" : "Authenticator code"}
             <input
               autoComplete="one-time-code"
-              inputMode="numeric"
+              inputMode={backup ? "text" : "numeric"}
               required
               value={code}
               onChange={(e) => setCode(e.target.value)}
@@ -113,6 +119,7 @@ function Login() {
               Email
               <input
                 type="email"
+                placeholder="you@example.com"
                 autoComplete="username"
                 required
                 value={email}
@@ -120,24 +127,15 @@ function Login() {
                 className="mt-2 w-full rounded-lg border p-3 bg-transparent"
               />
             </label>
-            <label className="block text-sm">
-              Password
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="mt-2 w-full rounded-lg border p-3 bg-transparent"
-              />
-            </label>
+            <PasswordField recovery value={password} onChange={setPassword} />
           </>
         )}
         <button
           disabled={busy}
           className="w-full rounded-lg bg-violet-600 p-3 text-white disabled:opacity-50"
         >
-          {busy ? "Please wait…" : mfa ? "Verify" : "Sign in"}
+          {busy ? "Please wait…" : mfa ? "Verify" : "Sign in"}{" "}
+          <ArrowRight size={19} />
         </button>
         {mfa && (
           <button
@@ -151,6 +149,7 @@ function Login() {
             {backup ? "Use authenticator" : "Use a recovery code"}
           </button>
         )}
+        {!mfa && <div className="divider">or</div>}
         {!mfa && process.env.NEXT_PUBLIC_AUTH_PRODUCT_MODE !== "provider" && (
           <button
             type="button"
@@ -187,27 +186,31 @@ function Login() {
               else window.location.replace(target);
             }}
           >
-            Sign in with a passkey
+            <Fingerprint size={21} /> Sign in with a passkey
           </button>
         )}
-        {!mfa && (
-          <div className="flex justify-between text-sm">
-            <Link href="/recover">Forgot password?</Link>
+        {!mfa && (error || notice) && (
+          <div className="text-center text-sm">
             <button
               type="button"
               disabled={busy || !email}
               onClick={verifyEmail}
             >
-              Verify email
+              Resend verification email
             </button>
           </div>
         )}
-        <Link
-          className="block text-sm text-violet-600"
-          href={`/signup?redirect_url=${encodeURIComponent(target)}`}
-        >
-          Create a NetGarage account
-        </Link>
+        {!mfa && (
+          <p className="switch">
+            New to NetGarage?{" "}
+            <Link
+              className="text-sm"
+              href={`/signup?redirect_url=${encodeURIComponent(target)}`}
+            >
+              Create account
+            </Link>
+          </p>
+        )}
         {process.env.NEXT_PUBLIC_AUTH_PRODUCT_MODE !== "provider" && (
           <Link
             className="block text-sm"

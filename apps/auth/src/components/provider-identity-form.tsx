@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { providerClient } from "@netgarage/auth/provider-client";
 import { ClientBrand } from "./client-brand";
-import { Logo } from "@netgarage/ui";
+import { PasswordField } from "@/src/components/auth-shell";
 
 export function ProviderIdentityForm({ signup = false }: { signup?: boolean }) {
   const params = useSearchParams();
@@ -102,19 +102,13 @@ export function ProviderIdentityForm({ signup = false }: { signup?: boolean }) {
       </main>
     );
   return (
-    <main className="min-h-screen grid place-items-center p-6 bg-[var(--canvas-subtle)]">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-default)] p-8 space-y-5"
-      >
-        <Logo size={32} />
+    <main>
+      <form onSubmit={submit} className="identity">
         <ClientBrand id={params.get("client_id") || ""} />
-        <h1 className="text-xl font-semibold">
-          {signup ? "Create your NetGarage account" : "Sign in"}
+        <h1>
+          {mfa ? "Verify your identity" : signup ? "Create account" : "Sign in"}
         </h1>
-        <p className="text-sm">
-          Sign in to continue to a connected application.
-        </p>
+        <p className="text-sm">Use your NetGarage account to continue.</p>
         {error && (
           <p role="alert" className="text-sm text-rose-600">
             {error}
@@ -158,6 +152,7 @@ export function ProviderIdentityForm({ signup = false }: { signup?: boolean }) {
                       required
                       maxLength={200}
                       autoComplete="name"
+                      placeholder="Your full name"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       className="mt-2 w-full border rounded-lg p-3 bg-transparent"
@@ -169,24 +164,19 @@ export function ProviderIdentityForm({ signup = false }: { signup?: boolean }) {
                   <input
                     required
                     type="email"
+                    placeholder="you@example.com"
                     autoComplete="username"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     className="mt-2 w-full border rounded-lg p-3 bg-transparent"
                   />
                 </label>
-                <label className="block text-sm">
-                  Password
-                  <input
-                    required
-                    type="password"
-                    minLength={signup ? 12 : undefined}
-                    autoComplete={signup ? "new-password" : "current-password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="mt-2 w-full border rounded-lg p-3 bg-transparent"
-                  />
-                </label>
+                <PasswordField
+                  creating={signup}
+                  recovery={!signup}
+                  value={password}
+                  onChange={setPassword}
+                />
               </>
             )}
             <button
@@ -220,9 +210,6 @@ export function ProviderIdentityForm({ signup = false }: { signup?: boolean }) {
           href={`/oauth/${signup ? "login" : "signup"}?${query}`}
         >
           {signup ? "Sign in to an existing account" : "Create an account"}
-        </Link>
-        <Link className="block text-sm" href="/recover">
-          Forgot password?
         </Link>
       </form>
     </main>
