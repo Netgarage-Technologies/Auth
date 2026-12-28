@@ -22,11 +22,22 @@ export async function resolveAccess(
 ) {
   const info = (
     await pool.query(
-      'SELECT client_type,verified,product,disabled FROM ba_oauth_client WHERE "clientId"=$1',
+      'SELECT client_type,verified,product,disabled,identity_only,scopes,"skipConsent","requirePKCE" FROM ba_oauth_client WHERE "clientId"=$1',
       [client],
     )
   ).rows[0];
   if (!info || info.disabled) return denied();
+  if (info.identity_only) {
+    if (
+      info.client_type !== "first_party" || !info.verified || !info.product ||
+      !info.skipConsent || !info.requirePKCE || !Array.isArray(info.scopes) ||
+      !info.scopes.includes("openid") ||
+      info.scopes.some((s: string) => !["openid", "profile", "email"].includes(s))
+    ) return denied();
+    const suspended = await pool.query("SELECT 1 FROM company_identity.user_status WHERE user_id=$1 AND NOT active", [user]);
+    if (suspended.rowCount) return denied();
+    return;
+  }
   if (info.client_type !== "first_party") return;
   if (!info.verified || !info.product) return denied();
   const result = await pool.query(
@@ -159,6 +170,7 @@ export function withPolicy(
       if (
         body?.skip_consent ||
         body?.require_pkce === false ||
+        body?.identity_only !== undefined || body?.identityOnly !== undefined || body?.verified !== undefined ||
         body?.client_type
       )
         return new Response(null, { status: 403 });

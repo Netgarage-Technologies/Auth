@@ -38,7 +38,7 @@ export function getTrustedAuthOrigins(): string[] {
 export async function dynamicOrigins(pool: Pool): Promise<string[]> {
   if (process.env.AUTH_COMPANIES_ENABLED !== "1") return [];
   const result = await pool.query(
-    "SELECT DISTINCT trusted_origin FROM ba_oauth_client WHERE verified AND client_type='first_party' AND trusted_origin IS NOT NULL AND NOT coalesce(disabled,false)",
+    "SELECT DISTINCT trusted_origin FROM ba_oauth_client WHERE verified AND client_type='first_party' AND NOT identity_only AND trusted_origin IS NOT NULL AND NOT coalesce(disabled,false)",
   );
   return result.rows
     .map((r) => r.trusted_origin)
