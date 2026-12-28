@@ -105,6 +105,19 @@ export function createProjectAuth(
       useSecureCookies: project.origin.startsWith("https:"),
     },
     session: { freshAge: 600 },
+    databaseHooks: {
+      session: {
+        create: {
+          before: async (session) => {
+            const active = await pool.query(
+              'SELECT 1 FROM public."user" WHERE id=$1 AND NOT ng_suspended',
+              [session.userId],
+            );
+            return active.rowCount ? undefined : false;
+          },
+        },
+      },
+    },
     rateLimit: {
       enabled: true,
       storage: "database",

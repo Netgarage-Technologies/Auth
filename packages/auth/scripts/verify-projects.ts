@@ -1,3 +1,5 @@
+import { Companies } from "../src/companies/store";
+import { dashboard, manageAccess } from "../src/companies/dashboard";
 import { createProjectProxy } from "../src/project-proxy";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -70,7 +72,10 @@ async function main() {
       await admin.query("CREATE DATABASE " + nameSql(name));
     control = new Pool({ connectionString: connection(databaseNames[0]) });
     await control.query(
-      "CREATE SCHEMA company_identity; CREATE TABLE public.ba_user(id text PRIMARY KEY)",
+      `CREATE SCHEMA company_identity; CREATE TABLE public.ba_user(id text PRIMARY KEY, email text, "emailVerified" boolean);
+      CREATE TABLE company_identity.user_status(user_id text,active boolean);
+      CREATE TABLE company_identity.audit(id uuid,actor text,action text,target text,request_id uuid);
+      INSERT INTO ba_user VALUES ('admin','admin@example.test',true)`,
     );
     await control.query(
       (
@@ -80,6 +85,23 @@ async function main() {
         )
       ).replaceAll("auth_runtime", role),
     );
+    process.env.AUTH_PROJECTS_ENABLED = "1";
+    const adminStore = new Companies(control);
+    const operator = {
+      id: "admin",
+      email: "admin@example.test",
+      verified: true,
+      operator: true,
+    };
+    const directory = (project: string, view = "users") =>
+      dashboard(adminStore, operator, new URLSearchParams({ view, project }));
+    const change = (project: string, target: string, active: boolean) =>
+      manageAccess(
+        adminStore,
+        operator,
+        { action: "projectStatus", project, target, active },
+        randomUUID(),
+      );
     const passwords = ["Fixture-only-alpha-123", "Fixture-only-bravo-456"];
     const email = "same@example.test";
     let cookie = "";
@@ -229,6 +251,46 @@ async function main() {
           .join("; ");
       } else {
         assert.notEqual(profile.user.id, firstUser);
+        const users = await directory("bravo");
+        assert.ok(
+          "rows" in users &&
+            users.rows.length === 1 &&
+            users.rows[0].id === profile.user.id,
+        );
+        await assert.rejects(() => change("bravo", firstUser, false));
+        await change("bravo", profile.user.id, false);
+        assert.equal(
+          await (
+            await hit("get-session", undefined, { Cookie: sessionCookie })
+          ).json(),
+          null,
+        );
+        assert.notEqual(
+          (await hit("sign-in/email", { email, password: passwords[i] }))
+            .status,
+          200,
+        );
+        const other = await directory("alpha", "sessions");
+        assert.ok(
+          "rows" in other && other.rows.length && !("token" in other.rows[0]),
+        );
+        await change("bravo", profile.user.id, true);
+        assert.equal(
+          (await hit("sign-in/email", { email, password: passwords[i] }))
+            .status,
+          200,
+        );
+        await manageAccess(
+          adminStore,
+          operator,
+          { action: "revokeAll", target: profile.user.id, project: "bravo" },
+          randomUUID(),
+        );
+        const sessions = await directory("bravo", "sessions");
+        assert.ok("rows" in sessions && !sessions.rows.length);
+        console.log(
+          "Dashboard directory isolation, suspension, reactivation and revocation passed.",
+        );
         assert.equal(
           await (
             await hit("get-session", undefined, { Cookie: cookie })

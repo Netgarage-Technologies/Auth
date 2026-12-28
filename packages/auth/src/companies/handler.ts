@@ -1,3 +1,4 @@
+import { dashboard, manageAccess } from "./dashboard";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { getAuthServer, getProviderServer, getIdentityPool } from "../server";
 import { sendAuthEmail } from "../email";
@@ -123,6 +124,8 @@ export async function handleCompanies(request: Request) {
     if (segments[1] === "company-operators") {
       if (!actor.operator)
         throw new CompanyError(403, "Provider operator required");
+      if (request.method === "GET" && url.searchParams.has("view"))
+        return reply(await dashboard(store, actor, url.searchParams));
       if (request.method === "GET")
         return reply({
           applications: (
@@ -139,6 +142,12 @@ export async function handleCompanies(request: Request) {
       if (request.method !== "POST")
         throw new CompanyError(405, "Method not allowed");
       const input = await json(request);
+      if (
+        ["client", "revoke", "revokeAll", "projectStatus"].includes(
+          String(input.action),
+        )
+      )
+        return reply(await manageAccess(store, actor, input, requestId));
       if (input.action === "application")
         return reply(await approveApplication(store, actor, input, requestId));
       if (input.action === "drain") return reply(await drainDeliveries(store));

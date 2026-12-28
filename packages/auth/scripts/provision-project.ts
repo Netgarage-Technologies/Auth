@@ -140,6 +140,27 @@ async function main() {
         `CREATE POLICY netgarage_runtime ON public."${table}" TO "${role}" USING (true) WITH CHECK (true)`,
       );
     }
+    // Serialize sign-in with suspension on the project user row.
+    await lock.query(`
+      ALTER TABLE public."user" ADD COLUMN IF NOT EXISTS ng_suspended boolean NOT NULL DEFAULT false;
+      CREATE OR REPLACE FUNCTION public.ng_active_user() RETURNS trigger
+      LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN
+        PERFORM 1 FROM public."user" WHERE id=NEW."userId" AND NOT ng_suspended FOR SHARE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Account unavailable' USING ERRCODE='42501'; END IF;
+        RETURN NEW;
+      END $$;
+      CREATE OR REPLACE TRIGGER ng_active_session BEFORE INSERT ON public."session"
+        FOR EACH ROW EXECUTE FUNCTION public.ng_active_user();
+      CREATE OR REPLACE FUNCTION public.ng_end_sessions() RETURNS trigger
+      LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+      BEGIN
+        DELETE FROM public."session" WHERE "userId"=NEW.id;
+        RETURN NEW;
+      END $$;
+      CREATE OR REPLACE TRIGGER ng_suspend AFTER UPDATE OF ng_suspended ON public."user"
+        FOR EACH ROW WHEN (NEW.ng_suspended) EXECUTE FUNCTION public.ng_end_sessions();
+    `);
     await lock.query("UPDATE public.netgarage_project_binding SET ready=true");
     await lock.query("COMMIT");
     await verifyProjectDatabase(runtime, slug);

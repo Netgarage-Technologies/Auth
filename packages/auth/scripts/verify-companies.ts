@@ -1,3 +1,4 @@
+import { dashboard, manageAccess } from "../src/companies/dashboard";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import { spawn, execFile } from "node:child_process";
@@ -361,6 +362,20 @@ async function main() {
   await store.accept(resentUser,replacementInvite.secret,rid());check((await store.list(resentUser)).some(c=>c.id===company),"replacement invitation accepts exactly once");
   await store.create(outsider,"Limit 1",rid());await store.create(outsider,"Limit 2",rid());await store.create(outsider,"Limit 3",rid());
   await rejects(()=>store.create(outsider,"Limit 4",rid()),"company creation limit enforced by server");
+  const view=(name:string)=>dashboard(store,operator,new URLSearchParams({view:name}));
+  await rejects(()=>dashboard(store,member,new URLSearchParams({view:"users"})),"dashboard requires an operator");
+  await rejects(()=>manageAccess(store,member,{action:"client",target:"app",active:true},rid()),"members cannot enable clients");
+  for(const name of ["overview","internal","external","users","sessions","audit","companies"]) {
+    const data=await view(name);
+    check(!/clientSecret|sessionToken|passwordHash/.test(JSON.stringify(data)),name+" dashboard loads without credentials");
+  }
+  await manageAccess(store,operator,{action:"client",target:"app",active:true},rid());
+  await manageAccess(store,operator,{action:"client",target:"app",active:false},rid());
+  check((await pool.query("SELECT disabled FROM ba_oauth_client WHERE \"clientId\"='app'")).rows[0].disabled,"dashboard can disable a client");
+  const sid=rid();
+  await pool.query('INSERT INTO ba_session(id,"userId",token,"createdAt","updatedAt","expiresAt") VALUES ($1,$2,$3,now(),now(),now()+interval \'1 hour\')',[sid,member.id,rid()]);
+  await manageAccess(store,operator,{action:"revoke",target:sid},rid());
+  check(!(await pool.query("SELECT 1 FROM ba_session WHERE id=$1",[sid])).rowCount,"dashboard revokes the selected session");
   await restartedPool.end();console.log(`${checks} company integration checks passed`);
  } finally {if(store.pool!==pool)await store.pool.end().catch(()=>{});await pool.end().catch(()=>{});await ownerPool.end().catch(()=>{});await admin.query(`DROP DATABASE ${database} WITH (FORCE)`);if(roleCreated)await admin.query(`DROP ROLE ${runtimeRole}`);await admin.end();}
 }

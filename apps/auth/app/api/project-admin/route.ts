@@ -41,7 +41,7 @@ async function handler(request: Request) {
   }
   if (request.method === "GET") {
     const projects = await pool.query(
-      "SELECT slug,name,origin,enabled,netgarage_login FROM company_identity.auth_project ORDER BY slug LIMIT 100",
+      "SELECT slug,name,origin,enabled,netgarage_login FROM company_identity.auth_project ORDER BY slug",
     );
     return reply(projects.rows);
   }
@@ -119,10 +119,12 @@ async function handler(request: Request) {
       }
     }
     const result = await pool.query(
-      `INSERT INTO company_identity.auth_project(slug,name,origin,enabled,netgarage_login,created_by)
+      `WITH changed AS (INSERT INTO company_identity.auth_project(slug,name,origin,enabled,netgarage_login,created_by)
       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(slug) DO UPDATE
       SET enabled=excluded.enabled,name=excluded.name,netgarage_login=excluded.netgarage_login
-      WHERE auth_project.origin=excluded.origin RETURNING slug`,
+      WHERE auth_project.origin=excluded.origin RETURNING slug)
+      INSERT INTO company_identity.audit(id,actor,action,target,request_id)
+      SELECT gen_random_uuid(),$6,CASE WHEN $4 THEN 'project.saved' ELSE 'project.disabled' END,slug,gen_random_uuid() FROM changed`,
       [id, name.trim(), application, enabled, netgarageLogin, session.user.id],
     );
     if (!result.rowCount)
